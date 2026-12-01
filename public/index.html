@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#12141a" />
+<title>Chat</title>
+<link rel="stylesheet" href="/styles.css?v=2" />
+</head>
+<body>
+
+<!-- ---------------------------------------------------------- sign in -->
+<div id="auth" class="auth" hidden>
+  <form class="auth-card" id="auth-form" autocomplete="on">
+    <h1 class="brand">Chat<span class="dot">.</span></h1>
+    <p class="auth-sub" id="auth-sub">Sign in to your account</p>
+
+    <label class="field">
+      <span>Username</span>
+      <input id="auth-username" name="username" autocomplete="username" autocapitalize="none"
+             spellcheck="false" maxlength="20" required />
+    </label>
+
+    <label class="field">
+      <span>Password</span>
+      <input id="auth-password" name="password" type="password" autocomplete="current-password"
+             minlength="8" maxlength="200" required />
+    </label>
+
+    <p class="form-error" id="auth-error" role="alert" hidden></p>
+
+    <button class="btn primary" id="auth-submit" type="submit">Sign in</button>
+
+    <p class="auth-switch">
+      <span id="auth-switch-text">New here?</span>
+      <button type="button" class="link" id="auth-switch">Create an account</button>
+    </p>
+  </form>
+</div>
+
+<!-- ---------------------------------------------------------- app -->
+<div id="app" class="app" hidden>
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-head">
+      <span class="brand small">Chat<span class="dot">.</span></span>
+      <button class="icon-btn" id="close-sidebar" aria-label="Close menu"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+    </div>
+
+    <div class="me">
+      <span class="avatar" id="me-avatar">?</span>
+      <div class="me-text">
+        <strong id="me-name">—</strong>
+        <span class="muted" id="online-count">— online</span>
+      </div>
+      <button class="icon-btn" id="logout" title="Sign out" aria-label="Sign out"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg></button>
+    </div>
+
+    <nav class="nav">
+      <div class="nav-title">
+        <span>Channels</span>
+        <button class="icon-btn" id="new-room" title="New channel" aria-label="New channel"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button>
+      </div>
+      <ul class="list" id="room-list"></ul>
+
+      <div class="nav-title">
+        <span>Direct messages</span>
+        <button class="icon-btn" id="new-dm" title="New direct message" aria-label="New direct message"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button>
+      </div>
+      <ul class="list" id="dm-list"></ul>
+      <ul class="list users" id="user-picker" hidden></ul>
+
+      <div class="nav-title"><span>Online</span></div>
+      <ul class="list online" id="online-list"></ul>
+    </nav>
+
+    <footer class="sidebar-foot" id="build">—</footer>
+  </aside>
+
+  <main class="chat">
+    <header class="chat-head">
+      <button class="icon-btn menu-btn" id="open-sidebar" aria-label="Open menu"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+      <div class="chat-title">
+        <h2 id="chat-name">Select a conversation</h2>
+        <p class="muted" id="chat-sub"></p>
+      </div>
+    </header>
+
+    <div class="messages" id="messages" aria-live="polite"></div>
+    <div class="typing" id="typing" hidden></div>
+
+    <form class="composer" id="composer" autocomplete="off">
+      <textarea id="input" rows="1" maxlength="2000" placeholder="Write a message…" disabled></textarea>
+      <button class="btn primary send" type="submit" id="send" disabled>Send</button>
+    </form>
+  </main>
+
+  <div class="scrim" id="scrim" hidden></div>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script src="/app.js?v=2"></script>
+</body>
+</html>

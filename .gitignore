@@ -1,0 +1,13 @@
+node_modules/
+data/
+shots/
+test-data/
+ui-data/
+dbg-data/
+dbg2-data/
+*.db
+*.db-wal
+*.db-shm
+.env
+.DS_Store
+npm-debug.log*

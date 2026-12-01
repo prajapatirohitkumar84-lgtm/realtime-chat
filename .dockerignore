@@ -1,0 +1,17 @@
+node_modules
+npm-debug.log*
+data
+shots
+test-data
+ui-data
+dbg-data
+dbg2-data
+*.db
+*.db-wal
+*.db-shm
+.git
+.gitignore
+README.md
+test.js
+ui-test.js
+.env
