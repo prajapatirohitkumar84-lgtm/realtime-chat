@@ -8,43 +8,38 @@ const state = {
   rooms: [],
   dms: [],
   users: [],
-  active: null,        // { id, kind, name, sub }
+  active: null,          // { id, kind, name, otherId }
   socket: null,
   typingTimers: new Map(),
   online: [],
-  authMode: 'login'
+  authMode: 'login',
+  otherLastRead: 0,      // for DM read receipts
+  lastTyping: 0,
+  call: null,            // { pc, otherId, stream, video, incoming }
+  pendingIce: [],
+  searchTimer: null
 };
 
 const $ = (id) => document.getElementById(id);
 
 const els = {
-  auth: $('auth'),
-  authForm: $('auth-form'),
-  authUser: $('auth-username'),
-  authPass: $('auth-password'),
-  authError: $('auth-error'),
-  authSubmit: $('auth-submit'),
-  authSub: $('auth-sub'),
-  authSwitch: $('auth-switch'),
-  authSwitchText: $('auth-switch-text'),
-  app: $('app'),
-  sidebar: $('sidebar'),
-  roomList: $('room-list'),
-  dmList: $('dm-list'),
-  userPicker: $('user-picker'),
-  onlineList: $('online-list'),
-  onlineCount: $('online-count'),
-  meName: $('me-name'),
-  meAvatar: $('me-avatar'),
-  chatName: $('chat-name'),
-  chatSub: $('chat-sub'),
-  messages: $('messages'),
-  typing: $('typing'),
-  composer: $('composer'),
-  input: $('input'),
-  send: $('send'),
-  build: $('build'),
-  scrim: $('scrim')
+  auth: $('auth'), authForm: $('auth-form'), authUser: $('auth-username'), authPass: $('auth-password'),
+  authError: $('auth-error'), authSubmit: $('auth-submit'), authSub: $('auth-sub'),
+  authSwitch: $('auth-switch'), authSwitchText: $('auth-switch-text'),
+  app: $('app'), sidebar: $('sidebar'), roomList: $('room-list'), dmList: $('dm-list'),
+  userPicker: $('user-picker'), onlineList: $('online-list'), onlineCount: $('online-count'),
+  meName: $('me-name'), meAvatar: $('me-avatar'), chatName: $('chat-name'), chatSub: $('chat-sub'),
+  messages: $('messages'), typing: $('typing'), composer: $('composer'), input: $('input'),
+  send: $('send'), build: $('build'), scrim: $('scrim'),
+  search: $('search'), searchResults: $('search-results'),
+  attach: $('attach'), fileInput: $('file-input'), suggest: $('suggest'), suggestions: $('suggestions'),
+  notifyBtn: $('notify-btn'), adminBtn: $('admin-btn'),
+  adminModal: $('admin-modal'), adminBody: $('admin-body'), adminClose: $('admin-close'),
+  callAudio: $('call-audio'), callVideo: $('call-video'),
+  callModal: $('call-modal'), callTitle: $('call-title'), callStatus: $('call-status'),
+  callMute: $('call-mute'), callCam: $('call-cam'), callEnd: $('call-end'),
+  localVideo: $('local-video'), remoteVideo: $('remote-video'),
+  lightbox: $('lightbox'), lightboxImg: $('lightbox-img')
 };
 
 /* ------------------------------------------------------------------ *
@@ -53,7 +48,7 @@ const els = {
 async function api(path, options = {}) {
   const res = await fetch(path, {
     credentials: 'same-origin',
-    headers: options.body ? { 'Content-Type': 'application/json' } : undefined,
+    headers: options.body && !(options.body instanceof FormData) ? { 'Content-Type': 'application/json' } : undefined,
     ...options
   });
   let data = null;
@@ -135,6 +130,8 @@ async function enterApp() {
   els.meName.textContent = data.user.username;
   els.meAvatar.textContent = data.user.username.slice(0, 1);
   els.build.textContent = data.build;
+  els.adminBtn.hidden = data.user.role !== 'admin';
+  els.notifyBtn.hidden = !('Notification' in window) || Notification.permission !== 'default';
 
   els.auth.hidden = true;
   els.app.hidden = false;
@@ -152,7 +149,7 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 /* ------------------------------------------------------------------ *
- * sidebar rendering
+ * sidebar
  * ------------------------------------------------------------------ */
 function renderSidebar() {
   els.roomList.innerHTML = '';
@@ -189,7 +186,9 @@ function renderSidebar() {
     label.textContent = dm.username;
 
     li.append(avatar, label);
-    li.addEventListener('click', () => openRoom({ id: dm.id, kind: 'dm', name: dm.username }));
+    li.addEventListener('click', () => openRoom({
+      id: dm.id, kind: 'dm', name: dm.username, otherId: dm.otherId
+    }));
     els.dmList.append(li);
   }
 
@@ -226,17 +225,20 @@ function renderUserPicker() {
   }
   for (const user of others) {
     const li = document.createElement('li');
-    li.textContent = '@' + user.username;
+    li.textContent = '@' + user.username + (user.banned ? ' (suspended)' : '');
     li.addEventListener('click', async () => {
       try {
         const data = await api('/api/dm', { method: 'POST', body: JSON.stringify({ username: user.username }) });
         els.userPicker.hidden = true;
         if (state.socket) state.socket.emit('dm:open');
         if (!state.dms.some((d) => d.id === data.room.id)) {
-          state.dms.unshift({ id: data.room.id, username: data.room.username, otherId: data.room.otherId, lastMessage: null });
+          state.dms.unshift({
+            id: data.room.id, username: data.room.username,
+            otherId: data.room.otherId, lastMessage: null, otherLastRead: 0
+          });
         }
         renderSidebar();
-        openRoom({ id: data.room.id, kind: 'dm', name: data.room.username });
+        openRoom({ id: data.room.id, kind: 'dm', name: data.room.username, otherId: data.room.otherId });
       } catch (err) {
         alert(err.message);
       }
@@ -251,11 +253,17 @@ function renderUserPicker() {
  * ------------------------------------------------------------------ */
 async function openRoom(target) {
   state.active = target;
+  state.otherLastRead = 0;
   els.chatName.textContent = target.kind === 'room' ? '#' + target.name : target.name;
   els.chatSub.textContent = target.kind === 'room' ? 'Channel' : 'Direct message';
   els.input.disabled = false;
   els.send.disabled = false;
   els.input.placeholder = `Message ${target.kind === 'room' ? '#' + target.name : target.name}`;
+  els.callAudio.hidden = target.kind !== 'dm';
+  els.callVideo.hidden = target.kind !== 'dm';
+  els.suggestions.hidden = true;
+  els.searchResults.hidden = true;
+  els.search.value = '';
   closeSidebar();
   renderSidebar();
 
@@ -264,7 +272,9 @@ async function openRoom(target) {
   els.messages.innerHTML = '<p class="empty">Loading messages…</p>';
   try {
     const data = await api(`/api/rooms/${target.id}/messages`);
+    if (data.reads && data.reads.length) state.otherLastRead = data.reads[0].lastReadId || 0;
     renderMessages(data.messages);
+    markRead();
   } catch (err) {
     els.messages.innerHTML = '';
     const p = document.createElement('p');
@@ -302,10 +312,18 @@ function scrollToBottom() {
   els.messages.scrollTop = els.messages.scrollHeight;
 }
 
+function fileSize(bytes) {
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(0) + ' KB';
+  return (bytes / 1024 / 1024).toFixed(1) + ' MB';
+}
+
 function messageNode(msg) {
   const row = document.createElement('div');
   row.className = 'msg';
-  if (state.me && msg.user_id === state.me.id) row.classList.add('mine');
+  row.dataset.id = msg.id;
+  const mine = state.me && msg.user_id === state.me.id;
+  if (mine) row.classList.add('mine');
 
   const avatar = document.createElement('span');
   avatar.className = 'avatar';
@@ -327,13 +345,69 @@ function messageNode(msg) {
 
   head.append(author, time);
 
-  const text = document.createElement('div');
-  text.className = 'msg-text';
-  text.textContent = msg.body;   // textContent keeps markup inert
+  if (msg.kind === 'image') {
+    const img = document.createElement('img');
+    img.className = 'msg-image';
+    img.src = `/api/files/${msg.file_id}`;
+    img.alt = msg.file_name || 'Shared image';
+    img.loading = 'lazy';
+    img.addEventListener('click', () => {
+      els.lightboxImg.src = img.src;
+      els.lightbox.hidden = false;
+    });
+    body.append(head, img);
+  } else if (msg.kind === 'file') {
+    const link = document.createElement('a');
+    link.className = 'msg-file';
+    link.href = `/api/files/${msg.file_id}`;
+    link.setAttribute('download', msg.file_name || 'file');
+    link.textContent = `📎 ${msg.file_name || 'file'} · ${fileSize(msg.file_size || 0)}`;
+    body.append(head, link);
+  } else {
+    const text = document.createElement('div');
+    text.className = 'msg-text';
+    text.textContent = msg.body;   // textContent keeps markup inert
+    body.append(head, text);
+  }
 
-  body.append(head, text);
   row.append(avatar, body);
+
+  if (mine) {
+    const ticks = document.createElement('span');
+    ticks.className = 'ticks';
+    ticks.dataset.id = msg.id;
+    row.append(ticks);
+    paintTicks(ticks, msg.id);
+  }
+
+  const del = document.createElement('button');
+  del.className = 'msg-del';
+  del.title = 'Delete message';
+  del.textContent = '×';
+  del.addEventListener('click', async () => {
+    if (!confirm('Delete this message?')) return;
+    try { await api(`/api/messages/${msg.id}`, { method: 'DELETE' }); } catch (err) { alert(err.message); }
+  });
+  row.append(del);
+
   return row;
+}
+
+// ✓ = sent, ✓✓ (blue) = the other person has read it. DMs only.
+function paintTicks(el, messageId) {
+  if (!state.active || state.active.kind !== 'dm') {
+    el.textContent = '';
+    return;
+  }
+  const read = state.otherLastRead >= messageId;
+  el.textContent = read ? '✓✓' : '✓';
+  el.classList.toggle('read', read);
+}
+
+function repaintTicks() {
+  for (const el of els.messages.querySelectorAll('.ticks')) {
+    paintTicks(el, Number(el.dataset.id));
+  }
 }
 
 function renderMessages(messages) {
@@ -366,7 +440,6 @@ function appendMessage(msg) {
   if (placeholder) placeholder.remove();
 
   const shouldScroll = nearBottom();
-  const day = dayKey(msg.created_at);
   const lastDivider = [...els.messages.querySelectorAll('.msg-day')].pop();
   if (!lastDivider || lastDivider.textContent !== dayLabel(msg.created_at)) {
     const divider = document.createElement('div');
@@ -376,18 +449,25 @@ function appendMessage(msg) {
   }
   els.messages.append(messageNode(msg));
   if (shouldScroll) scrollToBottom();
-
-  if (msg.room_id !== (state.active && state.active.id)) {
-    bumpDmPreview(msg);
-  }
 }
 
 function bumpDmPreview(msg) {
   const dm = state.dms.find((d) => d.id === msg.room_id);
   if (!dm) return;
-  dm.lastMessage = msg.body;
+  dm.lastMessage = msg.kind === 'text' ? msg.body : msg.kind === 'image' ? '📷 Photo' : '📎 File';
+  dm.lastAt = msg.created_at;
   state.dms.sort((a, b) => (b.lastAt || '').localeCompare(a.lastAt || ''));
   renderSidebar();
+}
+
+// Tell the server how far this person has read, so the sender sees ✓✓.
+function markRead() {
+  if (!state.active || !state.socket) return;
+  const rows = els.messages.querySelectorAll('.msg');
+  if (!rows.length) return;
+  const lastId = Number(rows[rows.length - 1].dataset.id);
+  if (!lastId) return;
+  state.socket.emit('read:set', { roomId: state.active.id, messageId: lastId });
 }
 
 /* ------------------------------------------------------------------ *
@@ -423,11 +503,538 @@ els.composer.addEventListener('submit', (event) => {
 
   els.input.value = '';
   autoGrow();
+  els.suggestions.hidden = true;
 
   state.socket.emit('message:send', { roomId: state.active.id, body }, (res) => {
     if (res && !res.ok) alert(res.error || 'Message could not be sent.');
   });
 });
+
+/* ------------------------------------------------------------------ *
+ * attachments
+ * ------------------------------------------------------------------ */
+els.attach.addEventListener('click', () => els.fileInput.click());
+
+els.fileInput.addEventListener('change', async () => {
+  const file = els.fileInput.files && els.fileInput.files[0];
+  els.fileInput.value = '';
+  if (!file || !state.active) return;
+
+  if (file.size > 10 * 1024 * 1024) {
+    alert('File is too big. Maximum is 10 MB.');
+    return;
+  }
+
+  const form = new FormData();
+  form.append('file', file);
+
+  els.chatSub.textContent = `Uploading ${file.name}…`;
+  try {
+    await api(`/api/rooms/${state.active.id}/upload`, { method: 'POST', body: form });
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    els.chatSub.textContent = state.active.kind === 'dm' ? 'Direct message' : 'Channel';
+  }
+});
+
+/* ------------------------------------------------------------------ *
+ * smart replies
+ * ------------------------------------------------------------------ */
+els.suggest.addEventListener('click', async () => {
+  if (!state.active) return;
+  if (!els.suggestions.hidden) {
+    els.suggestions.hidden = true;
+    return;
+  }
+  els.suggestions.hidden = false;
+  els.suggestions.innerHTML = '<span class="chip muted">Thinking…</span>';
+
+  try {
+    const data = await api('/api/ai/suggest', {
+      method: 'POST',
+      body: JSON.stringify({ roomId: state.active.id })
+    });
+    els.suggestions.innerHTML = '';
+    const tag = document.createElement('span');
+    tag.className = 'chip muted';
+    tag.textContent = data.source === 'ai' ? 'AI:' : 'Quick replies:';
+    els.suggestions.append(tag);
+
+    for (const text of data.suggestions) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'chip';
+      chip.textContent = text;
+      chip.addEventListener('click', () => {
+        els.input.value = text;
+        els.suggestions.hidden = true;
+        els.input.focus();
+        autoGrow();
+      });
+      els.suggestions.append(chip);
+    }
+  } catch (err) {
+    els.suggestions.innerHTML = '';
+    const chip = document.createElement('span');
+    chip.className = 'chip muted';
+    chip.textContent = err.message;
+    els.suggestions.append(chip);
+  }
+});
+
+/* ------------------------------------------------------------------ *
+ * search
+ * ------------------------------------------------------------------ */
+els.search.addEventListener('input', () => {
+  clearTimeout(state.searchTimer);
+  const term = els.search.value.trim();
+  if (term.length < 2) {
+    els.searchResults.hidden = true;
+    return;
+  }
+  state.searchTimer = setTimeout(async () => {
+    try {
+      const data = await api(`/api/search?q=${encodeURIComponent(term)}`);
+      els.searchResults.innerHTML = '';
+      if (!data.results.length) {
+        const li = document.createElement('li');
+        li.className = 'muted';
+        li.style.cursor = 'default';
+        li.textContent = 'No matches';
+        els.searchResults.append(li);
+      }
+      for (const hit of data.results) {
+        const li = document.createElement('li');
+        const room = document.createElement('span');
+        room.className = 'tag';
+        room.textContent = hit.roomName;
+        const text = document.createElement('span');
+        text.className = 'label';
+        text.textContent = `${hit.username}: ${hit.body}`;
+        li.append(room, text);
+        li.addEventListener('click', () => {
+          const dm = state.dms.find((d) => d.id === hit.roomId);
+          if (dm) openRoom({ id: dm.id, kind: 'dm', name: dm.username, otherId: dm.otherId });
+          else {
+            const r = state.rooms.find((x) => x.id === hit.roomId);
+            if (r) openRoom({ id: r.id, kind: 'room', name: r.name });
+          }
+        });
+        els.searchResults.append(li);
+      }
+      els.searchResults.hidden = false;
+    } catch { /* ignore */ }
+  }, 300);
+});
+
+/* ------------------------------------------------------------------ *
+ * admin panel
+ * ------------------------------------------------------------------ */
+async function openAdmin() {
+  els.adminModal.hidden = false;
+  els.adminBody.innerHTML = '<p class="muted">Loading…</p>';
+  try {
+    const data = await api('/api/admin/overview');
+    renderAdmin(data);
+  } catch (err) {
+    els.adminBody.innerHTML = '';
+    const p = document.createElement('p');
+    p.className = 'muted';
+    p.textContent = err.message;
+    els.adminBody.append(p);
+  }
+}
+
+function statCard(label, value) {
+  const div = document.createElement('div');
+  div.className = 'stat';
+  const v = document.createElement('strong');
+  v.textContent = String(value);
+  const l = document.createElement('span');
+  l.textContent = label;
+  div.append(v, l);
+  return div;
+}
+
+function renderAdmin(data) {
+  els.adminBody.innerHTML = '';
+
+  const stats = document.createElement('div');
+  stats.className = 'stats';
+  stats.append(
+    statCard('Users', data.users),
+    statCard('Messages', data.messages),
+    statCard('Today', data.messagesToday),
+    statCard('Channels', data.rooms),
+    statCard('Files', data.files),
+    statCard('Storage', fileSize(data.fileBytes))
+  );
+  els.adminBody.append(stats);
+
+  const h = document.createElement('h3');
+  h.textContent = 'People';
+  els.adminBody.append(h);
+
+  const table = document.createElement('div');
+  table.className = 'admin-users';
+
+  for (const user of data.usersList) {
+    const row = document.createElement('div');
+    row.className = 'admin-row';
+
+    const name = document.createElement('span');
+    name.className = 'admin-name';
+    name.textContent = user.username + (user.role === 'admin' ? ' · admin' : '') + (user.banned ? ' · suspended' : '');
+
+    const actions = document.createElement('span');
+    actions.className = 'admin-actions';
+
+    if (user.role !== 'admin') {
+      const banBtn = document.createElement('button');
+      banBtn.className = 'btn small';
+      banBtn.textContent = user.banned ? 'Unsuspend' : 'Suspend';
+      banBtn.addEventListener('click', async () => {
+        await api(`/api/admin/users/${user.id}/ban`, {
+          method: 'POST',
+          body: JSON.stringify({ banned: !user.banned })
+        });
+        openAdmin();
+      });
+      actions.append(banBtn);
+
+      const adminBtn = document.createElement('button');
+      adminBtn.className = 'btn small';
+      adminBtn.textContent = 'Make admin';
+      adminBtn.addEventListener('click', async () => {
+        await api(`/api/admin/users/${user.id}/role`, {
+          method: 'POST',
+          body: JSON.stringify({ role: 'admin' })
+        });
+        openAdmin();
+      });
+      actions.append(adminBtn);
+    }
+
+    row.append(name, actions);
+    table.append(row);
+  }
+
+  if (data.topUsers.length) {
+    const h2 = document.createElement('h3');
+    h2.textContent = 'Most active';
+    table.append(h2);
+    for (const t of data.topUsers) {
+      const row = document.createElement('div');
+      row.className = 'admin-row';
+      const name = document.createElement('span');
+      name.className = 'admin-name';
+      name.textContent = t.username;
+      const count = document.createElement('span');
+      count.className = 'muted';
+      count.textContent = `${t.messages} messages`;
+      row.append(name, count);
+      table.append(row);
+    }
+  }
+
+  els.adminBody.append(table);
+}
+
+els.adminBtn.addEventListener('click', openAdmin);
+els.adminClose.addEventListener('click', () => { els.adminModal.hidden = true; });
+
+/* ------------------------------------------------------------------ *
+ * notifications
+ * ------------------------------------------------------------------ */
+els.notifyBtn.addEventListener('click', async () => {
+  const permission = await Notification.requestPermission();
+  els.notifyBtn.hidden = permission !== 'default';
+});
+
+function notify(msg) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  if (!document.hidden) return;
+  if (state.me && msg.user_id === state.me.id) return;
+  try {
+    const n = new Notification(`${msg.username}${state.active && msg.room_id === state.active.id ? '' : ' · new message'}`, {
+      body: msg.kind === 'text' ? msg.body.slice(0, 120) : msg.kind === 'image' ? '📷 Photo' : '📎 File',
+      tag: 'chat-' + msg.room_id
+    });
+    n.onclick = () => { window.focus(); n.close(); };
+  } catch { /* notifications blocked */ }
+}
+
+/* ------------------------------------------------------------------ *
+ * voice / video calls (WebRTC, server only relays signalling)
+ * ------------------------------------------------------------------ */
+const RTC_CONFIG = {
+  iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+};
+
+function currentPeerId() {
+  if (!state.active || state.active.kind !== 'dm') return null;
+  if (state.active.otherId) return state.active.otherId;
+  const dm = state.dms.find((d) => d.id === state.active.id);
+  return dm ? dm.otherId : null;
+}
+
+async function getMedia(video) {
+  return navigator.mediaDevices.getUserMedia({
+    audio: true,
+    video: video ? { width: { ideal: 640 }, height: { ideal: 480 } } : false
+  });
+}
+
+function newPeer(peerId, video) {
+  const pc = new RTCPeerConnection(RTC_CONFIG);
+  const call = { pc, peerId, video, stream: null, incoming: null, muted: false, camOff: !video, connected: false };
+  state.call = call;
+
+  // Without a TURN server some networks never connect. Say so instead of
+  // leaving the user staring at a black screen.
+  call.watchdog = setTimeout(() => {
+    if (state.call === call && !call.connected) {
+      setCallStatus('Could not connect — both people should be on the same network.');
+    }
+  }, 15000);
+
+  pc.onicecandidate = (event) => {
+    if (event.candidate) {
+      state.socket.emit('call:signal', { to: peerId, type: 'ice', data: event.candidate });
+    }
+  };
+
+  pc.ontrack = (event) => {
+    els.remoteVideo.srcObject = event.streams[0];
+    call.connected = true;
+    clearTimeout(call.watchdog);
+    setCallStatus('Connected');
+    resumeVideos();
+  };
+
+  pc.onconnectionstatechange = () => {
+    if (['failed', 'disconnected', 'closed'].includes(pc.connectionState)) {
+      setCallStatus(pc.connectionState === 'failed' ? 'Connection failed' : 'Call ended');
+      if (pc.connectionState === 'failed') setTimeout(endCall, 1500);
+    }
+  };
+
+  return call;
+}
+
+function setCallStatus(text) {
+  els.callStatus.textContent = text;
+}
+
+// Video elements are hidden until the modal opens, and a play() attempted while
+// hidden is rejected. Retry once the element is actually on screen.
+function resumeVideos() {
+  requestAnimationFrame(() => {
+    els.localVideo.play().catch(() => {});
+    els.remoteVideo.play().catch(() => {});
+  });
+}
+
+function showCallModal(title) {
+  els.callTitle.textContent = title;
+  els.callModal.hidden = false;
+  resumeVideos();
+}
+
+async function startCall(video) {
+  const peerId = currentPeerId();
+  if (!peerId) {
+    alert('Calls work inside a direct message only.');
+    return;
+  }
+  if (state.call) {
+    alert('You are already in a call.');
+    return;
+  }
+
+  try {
+    const call = newPeer(peerId, video);
+    call.stream = await getMedia(video);
+    els.localVideo.srcObject = call.stream;
+    els.localVideo.muted = true;
+    els.localVideo.play().catch(() => {});
+
+    for (const track of call.stream.getTracks()) call.pc.addTrack(track, call.stream);
+
+    const offer = await call.pc.createOffer();
+    await call.pc.setLocalDescription(offer);
+    state.socket.emit('call:signal', { to: peerId, type: 'offer', data: offer });
+
+    showCallModal(video ? 'Video call' : 'Voice call');
+    setCallStatus('Ringing…');
+    els.callCam.textContent = video ? 'Camera off' : 'Camera on';
+  } catch (err) {
+    cleanupCall();
+    alert('Could not access camera/microphone: ' + err.message);
+  }
+}
+
+async function acceptCall(incoming) {
+  const call = newPeer(incoming.from, incoming.video);
+  call.incoming = incoming;
+  try {
+    call.stream = await getMedia(incoming.video);
+    els.localVideo.srcObject = call.stream;
+    els.localVideo.muted = true;
+    for (const track of call.stream.getTracks()) call.pc.addTrack(track, call.stream);
+
+    await call.pc.setRemoteDescription(new RTCSessionDescription(incoming.data));
+    const answer = await call.pc.createAnswer();
+    await call.pc.setLocalDescription(answer);
+    state.socket.emit('call:signal', { to: incoming.from, type: 'answer', data: answer });
+
+    for (const candidate of state.pendingIce) {
+      try { await call.pc.addIceCandidate(candidate); } catch { /* ignore */ }
+    }
+    state.pendingIce = [];
+
+    showCallModal(incoming.video ? 'Video call' : 'Voice call');
+    setCallStatus('Connecting…');
+    els.callCam.textContent = incoming.video ? 'Camera off' : 'Camera on';
+  } catch (err) {
+    state.socket.emit('call:signal', { to: incoming.from, type: 'end', data: null });
+    cleanupCall();
+    alert('Could not join the call: ' + err.message);
+  }
+}
+
+function cleanupCall() {
+  if (state.call) {
+    clearTimeout(state.call.watchdog);
+    if (state.call.stream) state.call.stream.getTracks().forEach((t) => t.stop());
+    try { state.call.pc.close(); } catch { /* ignore */ }
+  }
+  state.call = null;
+  state.pendingIce = [];
+  els.localVideo.srcObject = null;
+  els.remoteVideo.srcObject = null;
+  els.callModal.hidden = true;
+}
+
+function endCall(notifyPeer = true) {
+  if (state.call && notifyPeer) {
+    state.socket.emit('call:signal', { to: state.call.peerId, type: 'end', data: null });
+  }
+  cleanupCall();
+}
+
+async function handleSignal(signal) {
+  if (signal.type === 'offer') {
+    if (state.call) {
+      state.socket.emit('call:signal', { to: signal.from, type: 'busy', data: null });
+      return;
+    }
+    const incoming = { from: signal.from, username: signal.username, data: signal.data, video: !!(signal.data && signal.data.sdp && signal.data.sdp.includes('m=video')) };
+    showIncoming(incoming);
+    return;
+  }
+
+  if (signal.type === 'answer') {
+    if (!state.call) return;
+    try {
+      await state.call.pc.setRemoteDescription(new RTCSessionDescription(signal.data));
+      setCallStatus('Connected');
+    } catch { setCallStatus('Could not connect'); }
+    return;
+  }
+
+  if (signal.type === 'ice') {
+    if (!state.call) return;
+    if (!state.call.pc.remoteDescription) {
+      state.pendingIce.push(signal.data);
+      return;
+    }
+    try { await state.call.pc.addIceCandidate(signal.data); } catch { /* ignore */ }
+    return;
+  }
+
+  if (signal.type === 'busy') {
+    alert('The other person is already on a call.');
+    cleanupCall();
+    return;
+  }
+
+  if (signal.type === 'end') {
+    setCallStatus('Call ended');
+    cleanupCall();
+  }
+}
+
+function showIncoming(incoming) {
+  state.pendingIncoming = incoming;
+  showCallModal('Incoming call');
+  setCallStatus(`${incoming.username} is calling…`);
+
+  const controls = document.querySelector('.call-controls');
+  controls.innerHTML = '';
+  const accept = document.createElement('button');
+  accept.className = 'btn primary';
+  accept.textContent = 'Accept';
+  accept.addEventListener('click', () => {
+    controls.innerHTML = defaultControls();
+    bindControls();
+    acceptCall(state.pendingIncoming);
+  });
+  const decline = document.createElement('button');
+  decline.className = 'btn danger';
+  decline.textContent = 'Decline';
+  decline.addEventListener('click', () => {
+    state.socket.emit('call:signal', { to: incoming.from, type: 'end', data: null });
+    state.pendingIncoming = null;
+    els.callModal.hidden = true;
+  });
+  controls.append(accept, decline);
+}
+
+const DEFAULT_CONTROLS = `
+  <button class="btn" id="call-mute">Mute</button>
+  <button class="btn" id="call-cam">Camera off</button>
+  <button class="btn danger" id="call-end">End call</button>`;
+function defaultControls() { return DEFAULT_CONTROLS; }
+
+function bindControls() {
+  els.callMute = $('call-mute');
+  els.callCam = $('call-cam');
+  els.callEnd = $('call-end');
+
+  els.callEnd.addEventListener('click', () => endCall());
+  els.callMute.addEventListener('click', () => {
+    if (!state.call || !state.call.stream) return;
+    const track = state.call.stream.getAudioTracks()[0];
+    if (!track) return;
+    track.enabled = !track.enabled;
+    state.call.muted = !track.enabled;
+    els.callMute.textContent = track.enabled ? 'Mute' : 'Unmute';
+  });
+  els.callCam.addEventListener('click', () => {
+    if (!state.call || !state.call.stream) return;
+    const track = state.call.stream.getVideoTracks()[0];
+    if (track) {
+      track.enabled = !track.enabled;
+      state.call.camOff = !track.enabled;
+      els.callCam.textContent = track.enabled ? 'Camera off' : 'Camera on';
+      return;
+    }
+    // No camera in the call yet — add one.
+    navigator.mediaDevices.getUserMedia({ video: true }).then(async (stream) => {
+      const videoTrack = stream.getVideoTracks()[0];
+      state.call.stream.addTrack(videoTrack);
+      state.call.pc.addTrack(videoTrack, state.call.stream);
+      els.localVideo.srcObject = state.call.stream;
+      els.callCam.textContent = 'Camera off';
+    }).catch(() => alert('Camera not available.'));
+  });
+}
+
+bindControls();
+els.callAudio.addEventListener('click', () => startCall(false));
+els.callVideo.addEventListener('click', () => startCall(true));
 
 /* ------------------------------------------------------------------ *
  * sockets
@@ -441,9 +1048,16 @@ function connectSocket() {
     if (state.active && msg.room_id === state.active.id) {
       appendMessage(msg);
       clearTyping(msg.user_id);
+      if (!document.hidden) markRead();
     } else {
       bumpDmPreview(msg);
     }
+    notify(msg);
+  });
+
+  socket.on('message:delete', ({ id }) => {
+    const row = els.messages.querySelector(`.msg[data-id="${id}"]`);
+    if (row) row.remove();
   });
 
   socket.on('dm:new', (dm) => {
@@ -463,6 +1077,15 @@ function connectSocket() {
     renderSidebar();
   });
 
+  socket.on('read:update', ({ roomId, userId, lastReadId }) => {
+    if (!state.active || roomId !== state.active.id) return;
+    if (state.me && userId === state.me.id) return;
+    state.otherLastRead = Math.max(state.otherLastRead, lastReadId);
+    const dm = state.dms.find((d) => d.id === roomId);
+    if (dm) dm.otherLastRead = state.otherLastRead;
+    repaintTicks();
+  });
+
   socket.on('typing', ({ roomId, userId, username }) => {
     if (!state.active || roomId !== state.active.id) return;
     if (state.me && userId === state.me.id) return;
@@ -474,11 +1097,22 @@ function connectSocket() {
     state.typingTimers.set(userId, setTimeout(() => clearTyping(userId), 3000));
   });
 
+  socket.on('call:signal', (signal) => { handleSignal(signal); });
+
+  socket.on('account:banned', () => {
+    alert('Your account has been suspended by an admin.');
+    window.location.reload();
+  });
+
   socket.on('connect_error', (err) => {
-    if (err && err.message === 'unauthorized') {
+    if (!err) return;
+    if (err.message === 'unauthorized') {
       if (state.socket) state.socket.disconnect();
       state.socket = null;
       showAuth();
+    } else if (err.message === 'banned') {
+      alert('Your account has been suspended by an admin.');
+      window.location.reload();
     }
   });
 }
@@ -531,6 +1165,8 @@ $('logout').addEventListener('click', async () => {
   els.messages.innerHTML = '';
   showAuth();
 });
+
+els.lightbox.addEventListener('click', () => { els.lightbox.hidden = true; });
 
 /* ------------------------------------------------------------------ *
  * mobile drawer

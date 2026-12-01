@@ -1,6 +1,6 @@
 {
   "name": "realtime-chat",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "description": "Real-time chat with rooms, direct messages, history and login",
   "main": "server.js",
@@ -17,6 +17,7 @@
     "bcryptjs": "^2.4.3",
     "better-sqlite3": "^13.2.0",
     "express": "^4.21.1",
+    "multer": "^2.5.0",
     "socket.io": "^4.8.1"
   },
   "devDependencies": {

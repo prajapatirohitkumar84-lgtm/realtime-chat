@@ -12,23 +12,26 @@ if (NODE_MAJOR < 22) {
 }
 
 const path = require('path');
+const fs = require('fs');
 const http = require('http');
 const crypto = require('crypto');
 const express = require('express');
 const bcrypt = require('bcryptjs');
+const multer = require('multer');
 const { Server } = require('socket.io');
-const { db } = require('./db');
+const { db, UPLOAD_DIR } = require('./db');
 
 const PORT = Number(process.env.PORT) || 3000;
-const BUILD = 'v1.1 · 2026-11-30';
+const BUILD = 'v2.0 · 2026-12-01';
 const SESSION_COOKIE = 'chat_sid';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_BODY = 2000;
+const MAX_UPLOAD = 10 * 1024 * 1024;
 
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
-app.use(express.json({ limit: '32kb' }));
+app.use(express.json({ limit: '64kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 /* ------------------------------------------------------------------ *
@@ -36,13 +39,16 @@ app.use(express.static(path.join(__dirname, 'public')));
  * ------------------------------------------------------------------ */
 const q = {
   userByName: db.prepare('SELECT * FROM users WHERE username = ?'),
-  userById: db.prepare('SELECT id, username, created_at FROM users WHERE id = ?'),
-  allUsers: db.prepare('SELECT id, username FROM users ORDER BY username'),
+  userById: db.prepare('SELECT id, username, role, banned, created_at FROM users WHERE id = ?'),
+  allUsers: db.prepare('SELECT id, username, role, banned FROM users ORDER BY username'),
   insertUser: db.prepare('INSERT INTO users (username, password_hash) VALUES (?, ?)'),
+  setBanned: db.prepare('UPDATE users SET banned = ? WHERE id = ?'),
+  setRole: db.prepare('UPDATE users SET role = ? WHERE id = ?'),
+  countUsers: db.prepare('SELECT COUNT(*) AS n FROM users'),
 
   insertSession: db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)'),
   sessionUser: db.prepare(
-    "SELECT u.id, u.username FROM sessions s JOIN users u ON u.id = s.user_id " +
+    'SELECT u.id, u.username, u.role, u.banned FROM sessions s JOIN users u ON u.id = s.user_id ' +
     "WHERE s.token = ? AND s.expires_at > datetime('now')"
   ),
   deleteSession: db.prepare('DELETE FROM sessions WHERE token = ?'),
@@ -56,21 +62,48 @@ const q = {
   dmRooms: db.prepare(
     "SELECT * FROM rooms WHERE kind = 'dm' AND (dm_key LIKE ? OR dm_key LIKE ?) ORDER BY id DESC"
   ),
-  dmByKey: db.prepare("SELECT * FROM rooms WHERE dm_key = ?"),
+  dmByKey: db.prepare('SELECT * FROM rooms WHERE dm_key = ?'),
   insertDm: db.prepare("INSERT INTO rooms (name, kind, dm_key, created_by) VALUES (?, 'dm', ?, ?)"),
 
-  insertMessage: db.prepare('INSERT INTO messages (room_id, user_id, body) VALUES (?, ?, ?)'),
+  insertMessage: db.prepare('INSERT INTO messages (room_id, user_id, body, kind, file_id) VALUES (?, ?, ?, ?, ?)'),
   messageById: db.prepare(
-    'SELECT m.id, m.room_id, m.user_id, m.body, m.created_at, u.username ' +
-    'FROM messages m JOIN users u ON u.id = m.user_id WHERE m.id = ?'
+    'SELECT m.id, m.room_id, m.user_id, m.body, m.kind, m.file_id, m.created_at, u.username, ' +
+    'f.name AS file_name, f.mime AS file_mime, f.size AS file_size ' +
+    'FROM messages m JOIN users u ON u.id = m.user_id LEFT JOIN files f ON f.id = m.file_id WHERE m.id = ?'
   ),
   messagesForRoom: db.prepare(
-    'SELECT m.id, m.room_id, m.user_id, m.body, m.created_at, u.username ' +
-    'FROM messages m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? ' +
-    'ORDER BY m.id DESC LIMIT 100'
+    'SELECT m.id, m.room_id, m.user_id, m.body, m.kind, m.file_id, m.created_at, u.username, ' +
+    'f.name AS file_name, f.mime AS file_mime, f.size AS file_size ' +
+    'FROM messages m JOIN users u ON u.id = m.user_id LEFT JOIN files f ON f.id = m.file_id ' +
+    'WHERE m.room_id = ? ORDER BY m.id DESC LIMIT 100'
   ),
   lastMessageForRoom: db.prepare(
-    'SELECT body, created_at, user_id FROM messages WHERE room_id = ? ORDER BY id DESC LIMIT 1'
+    'SELECT body, kind, created_at, user_id FROM messages WHERE room_id = ? ORDER BY id DESC LIMIT 1'
+  ),
+  deleteMessage: db.prepare('DELETE FROM messages WHERE id = ?'),
+  countMessages: db.prepare('SELECT COUNT(*) AS n FROM messages'),
+  messagesToday: db.prepare("SELECT COUNT(*) AS n FROM messages WHERE created_at >= date('now')"),
+  topUsers: db.prepare(
+    'SELECT u.username, COUNT(*) AS messages FROM messages m JOIN users u ON u.id = m.user_id ' +
+    'GROUP BY m.user_id ORDER BY messages DESC LIMIT 5'
+  ),
+  search: db.prepare(
+    'SELECT m.id, m.room_id, m.body, m.kind, m.created_at, u.username, r.name AS room_name, r.kind AS room_kind ' +
+    'FROM messages m JOIN users u ON u.id = m.user_id JOIN rooms r ON r.id = m.room_id ' +
+    "WHERE m.kind = 'text' AND m.body LIKE ? ESCAPE '\\' " +
+    "AND (r.kind = 'room' OR r.dm_key LIKE ? OR r.dm_key LIKE ?) " +
+    'ORDER BY m.id DESC LIMIT 40'
+  ),
+
+  insertFile: db.prepare('INSERT INTO files (room_id, user_id, name, stored_name, mime, size) VALUES (?, ?, ?, ?, ?, ?)'),
+  fileById: db.prepare('SELECT * FROM files WHERE id = ?'),
+  countFiles: db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM files'),
+
+  getRead: db.prepare('SELECT last_read_id FROM room_reads WHERE room_id = ? AND user_id = ?'),
+  upsertRead: db.prepare(
+    'INSERT INTO room_reads (room_id, user_id, last_read_id, updated_at) ' +
+    "VALUES (?, ?, ?, datetime('now')) ON CONFLICT(room_id, user_id) DO UPDATE SET " +
+    'last_read_id = MAX(last_read_id, excluded.last_read_id), updated_at = excluded.updated_at'
   )
 };
 
@@ -122,7 +155,9 @@ function startSession(userId) {
 function userFromRequest(req) {
   const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
   if (!token) return null;
-  return q.sessionUser.get(token) || null;
+  const user = q.sessionUser.get(token);
+  if (!user || user.banned) return null;
+  return user;
 }
 
 function requireAuth(req, res, next) {
@@ -130,6 +165,13 @@ function requireAuth(req, res, next) {
   if (!user) return res.status(401).json({ error: 'Please sign in.' });
   req.user = user;
   next();
+}
+
+function requireAdmin(req, res, next) {
+  requireAuth(req, res, () => {
+    if (req.user.role !== 'admin') return res.status(403).json({ error: 'Admins only.' });
+    next();
+  });
 }
 
 function canAccessRoom(room, userId) {
@@ -144,6 +186,10 @@ function cleanUsername(v) {
 
 function cleanRoomName(v) {
   return typeof v === 'string' ? v.trim().replace(/^#/, '').toLowerCase() : '';
+}
+
+function escapeLike(value) {
+  return value.replace(/[\\%_]/g, (m) => '\\' + m);
 }
 
 // Simple in-memory guard for the auth endpoints (per IP, per process).
@@ -180,9 +226,15 @@ app.post('/api/register', (req, res) => {
 
   const hash = bcrypt.hashSync(password, 10);
   const info = q.insertUser.run(username, hash);
-  const token = startSession(info.lastInsertRowid);
+  const userId = Number(info.lastInsertRowid);
+
+  // First account on a fresh install runs the place.
+  if (q.countUsers.get().n === 1) q.setRole.run('admin', userId);
+
+  const token = startSession(userId);
   setSessionCookie(req, res, token);
-  res.status(201).json({ user: { id: Number(info.lastInsertRowid), username } });
+  const user = q.userById.get(userId);
+  res.status(201).json({ user: { id: user.id, username: user.username, role: user.role } });
 });
 
 app.post('/api/login', (req, res) => {
@@ -195,10 +247,11 @@ app.post('/api/login', (req, res) => {
   // Compare even when the user is missing, so timing does not reveal valid names.
   const ok = bcrypt.compareSync(password, row ? row.password_hash : '$2a$10$invalidinvalidinvalidinvalidinvalidinvalidinvalidinvalidin');
   if (!row || !ok) return res.status(401).json({ error: 'Wrong username or password.' });
+  if (row.banned) return res.status(403).json({ error: 'This account has been suspended by an admin.' });
 
   const token = startSession(row.id);
   setSessionCookie(req, res, token);
-  res.json({ user: { id: row.id, username: row.username } });
+  res.json({ user: { id: row.id, username: row.username, role: row.role } });
 });
 
 app.post('/api/logout', (req, res) => {
@@ -224,11 +277,13 @@ app.get('/api/bootstrap', (req, res) => {
   if (!user) return res.json({ user: null, build: BUILD });
   req.user = user;
   res.json({
-    user: req.user,
+    user: { id: user.id, username: user.username, role: user.role },
     build: BUILD,
     rooms: q.publicRooms.all(),
-    dms: dmListFor(req.user.id),
-    users: q.allUsers.all().filter((u) => u.id !== req.user.id)
+    dms: dmListFor(user.id),
+    users: q.allUsers.all()
+      .filter((u) => u.id !== user.id)
+      .map((u) => ({ id: u.id, username: u.username, role: u.role, banned: !!u.banned }))
   });
 });
 
@@ -238,12 +293,14 @@ function dmListFor(userId) {
     const otherId = String(room.dm_key).split(':').map(Number).find((id) => id !== Number(userId));
     const other = q.userById.get(otherId);
     const last = q.lastMessageForRoom.get(room.id);
+    const theirRead = q.getRead.get(room.id, otherId);
     return {
       id: room.id,
       username: other ? other.username : 'deleted user',
       otherId: other ? other.id : null,
-      lastMessage: last ? last.body : null,
-      lastAt: last ? last.created_at : null
+      lastMessage: last ? (last.kind === 'text' ? last.body : last.kind === 'image' ? '📷 Photo' : '📎 File') : null,
+      lastAt: last ? last.created_at : null,
+      otherLastRead: theirRead ? theirRead.last_read_id : 0
     };
   });
 }
@@ -252,7 +309,15 @@ app.get('/api/rooms/:id/messages', requireAuth, (req, res) => {
   const room = q.roomById.get(Number(req.params.id));
   if (!canAccessRoom(room, req.user.id)) return res.status(404).json({ error: 'Conversation not found.' });
   const rows = q.messagesForRoom.all(room.id).reverse();
-  res.json({ room: { id: room.id, name: room.name, kind: room.kind }, messages: rows });
+
+  const reads = [];
+  if (room.kind === 'dm') {
+    const otherId = String(room.dm_key).split(':').map(Number).find((id) => id !== Number(req.user.id));
+    const theirRead = q.getRead.get(room.id, otherId);
+    reads.push({ userId: otherId, lastReadId: theirRead ? theirRead.last_read_id : 0 });
+  }
+
+  res.json({ room: { id: room.id, name: room.name, kind: room.kind }, messages: rows, reads });
 });
 
 app.post('/api/rooms', requireAuth, (req, res) => {
@@ -270,7 +335,11 @@ app.post('/api/rooms', requireAuth, (req, res) => {
 
 // Everyone else on the server, for the "new direct message" picker.
 app.get('/api/users', requireAuth, (req, res) => {
-  res.json({ users: q.allUsers.all().filter((u) => u.id !== req.user.id) });
+  res.json({
+    users: q.allUsers.all()
+      .filter((u) => u.id !== req.user.id)
+      .map((u) => ({ id: u.id, username: u.username, role: u.role, banned: !!u.banned }))
+  });
 });
 
 app.post('/api/dm', requireAuth, (req, res) => {
@@ -296,10 +365,237 @@ app.post('/api/dm', requireAuth, (req, res) => {
     username: req.user.username,
     otherId: req.user.id,
     lastMessage: null,
-    lastAt: null
+    lastAt: null,
+    otherLastRead: 0
   });
 
   res.json({ room: { id: room.id, username: other.username, otherId: other.id } });
+});
+
+/* ------------------------------------------------------------------ *
+ * uploads: images, files
+ * ------------------------------------------------------------------ */
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => cb(null, UPLOAD_DIR),
+  filename: (req, file, cb) => cb(null, crypto.randomBytes(16).toString('hex'))
+});
+const upload = multer({
+  storage,
+  limits: { fileSize: MAX_UPLOAD, files: 1 },
+  fileFilter: (req, file, cb) => {
+    // Anything executable is refused; images, pdfs, docs, zips, text are fine.
+    const blocked = /\.(exe|msi|bat|cmd|com|scr|ps1|sh|jar|apk|dll|vbs|js)$/i;
+    if (blocked.test(file.originalname || '')) return cb(new Error('That file type is not allowed.'));
+    cb(null, true);
+  }
+});
+
+app.post('/api/rooms/:id/upload', requireAuth, (req, res) => {
+  const room = q.roomById.get(Number(req.params.id));
+  if (!canAccessRoom(room, req.user.id)) return res.status(404).json({ error: 'Conversation not found.' });
+
+  upload.single('file')(req, res, (err) => {
+    if (err) return res.status(400).json({ error: err.message || 'Upload failed.' });
+    if (!req.file) return res.status(400).json({ error: 'No file received.' });
+
+    const name = path.basename(req.file.originalname || 'file').slice(0, 120);
+    const mime = req.file.mimetype || 'application/octet-stream';
+    const isImage = /^image\/(png|jpe?g|gif|webp)$/i.test(mime);
+
+    const fileRow = q.insertFile.run(room.id, req.user.id, name, req.file.filename, mime, req.file.size);
+    const fileId = Number(fileRow.lastInsertRowid);
+    const msgRow = q.insertMessage.run(
+      room.id, req.user.id, isImage ? 'Photo' : name, isImage ? 'image' : 'file', fileId
+    );
+    const message = q.messageById.get(Number(msgRow.lastInsertRowid));
+    io.to(`room:${room.id}`).emit('message:new', message);
+    res.status(201).json({ message });
+  });
+});
+
+app.get('/api/files/:id', requireAuth, (req, res) => {
+  const file = q.fileById.get(Number(req.params.id));
+  if (!file) return res.status(404).json({ error: 'File not found.' });
+  const room = q.roomById.get(file.room_id);
+  if (!canAccessRoom(room, req.user.id)) return res.status(404).json({ error: 'File not found.' });
+
+  const stored = file.stored_name ? path.join(UPLOAD_DIR, file.stored_name) : '';
+  if (!stored || !fs.existsSync(stored)) {
+    return res.status(410).json({ error: 'File is no longer on disk.' });
+  }
+
+  const safeName = encodeURIComponent(file.name);
+  res.setHeader('Content-Type', file.mime);
+  res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${safeName}`);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  fs.createReadStream(stored).pipe(res);
+});
+
+/* ------------------------------------------------------------------ *
+ * read receipts
+ * ------------------------------------------------------------------ */
+app.patch('/api/read', requireAuth, (req, res) => {
+  const roomId = Number(req.body?.roomId);
+  const messageId = Number(req.body?.messageId);
+  const room = q.roomById.get(roomId);
+  if (!canAccessRoom(room, req.user.id)) return res.status(404).json({ error: 'Conversation not found.' });
+  if (!Number.isInteger(messageId) || messageId <= 0) return res.status(400).json({ error: 'Bad message id.' });
+
+  q.upsertRead.run(roomId, req.user.id, messageId);
+  io.to(`room:${roomId}`).emit('read:update', { roomId, userId: req.user.id, lastReadId: messageId });
+  res.json({ ok: true });
+});
+
+/* ------------------------------------------------------------------ *
+ * search
+ * ------------------------------------------------------------------ */
+app.get('/api/search', requireAuth, (req, res) => {
+  const term = String(req.query.q || '').trim();
+  if (term.length < 2) return res.json({ results: [] });
+
+  const rows = q.search.all(
+    `%${escapeLike(term)}%`,
+    `${req.user.id}:%`,
+    `%:${req.user.id}`
+  );
+  res.json({
+    results: rows.map((r) => ({
+      id: r.id,
+      roomId: r.room_id,
+      roomName: r.room_kind === 'dm' ? 'Direct message' : '#' + r.room_name,
+      username: r.username,
+      body: r.body.length > 140 ? r.body.slice(0, 140) + '…' : r.body,
+      createdAt: r.created_at
+    }))
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * smart replies
+ * ------------------------------------------------------------------ */
+const AI_URL = process.env.AI_API_URL || 'https://api.openai.com/v1/chat/completions';
+const AI_KEY = process.env.AI_API_KEY || '';
+const AI_MODEL = process.env.AI_MODEL || 'gpt-4o-mini';
+
+function offlineSuggestions(lastText) {
+  const t = (lastText || '').toLowerCase();
+  if (t.includes('?') || /^(kya|kaise|kab|where|when|how|why|can you|could you)/.test(t)) {
+    return ['Haan, bilkul.', 'Ek minute, dekhta hoon.', 'Thoda detail me batao.'];
+  }
+  if (/thanks|thank you|shukriya/.test(t)) return ['Koi baat nahi 🙂', 'Anytime!', 'Bilkul, khushi hui.'];
+  if (/sorry|maaf/.test(t)) return ['Koi problem nahi.', 'Chalta hai, no worries.'];
+  if (/hello|hi |hey|namaste/.test(t)) return ['Hi! Kaise ho?', 'Hello 👋', 'Namaste!'];
+  if (/meeting|call|zoom|meet/.test(t)) return ['Theek hai, kab?', 'Main available hoon.', 'Link bhej do.'];
+  return ['Theek hai 👍', 'Samajh gaya.', 'Aage batao.'];
+}
+
+app.post('/api/ai/suggest', requireAuth, async (req, res) => {
+  const roomId = Number(req.body?.roomId);
+  const room = q.roomById.get(roomId);
+  if (!canAccessRoom(room, req.user.id)) return res.status(404).json({ error: 'Conversation not found.' });
+
+  const last = q.lastMessageForRoom.get(roomId);
+  const lastText = last && last.kind === 'text' ? last.body : '';
+
+  if (!AI_KEY) {
+    return res.json({ suggestions: offlineSuggestions(lastText), source: 'offline' });
+  }
+
+  try {
+    const recent = q.messagesForRoom.all(roomId).reverse().slice(-8);
+    const transcript = recent
+      .map((m) => `${m.username}: ${m.kind === 'text' ? m.body : '[shared an attachment]'}`)
+      .join('\n');
+
+    const reply = await fetch(AI_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AI_KEY}` },
+      body: JSON.stringify({
+        model: AI_MODEL,
+        messages: [
+          {
+            role: 'system',
+            content: 'Suggest three short chat replies (max 8 words each) for the last message. ' +
+              'Reply with JSON only: {"suggestions":["...","...","..."]}'
+          },
+          { role: 'user', content: transcript || '(empty conversation)' }
+        ],
+        temperature: 0.6
+      })
+    });
+
+    if (!reply.ok) {
+      const detail = await reply.text();
+      console.error('AI provider error', reply.status, detail.slice(0, 300));
+      return res.json({ suggestions: offlineSuggestions(lastText), source: 'offline' });
+    }
+    const data = await reply.json();
+    const raw = data?.choices?.[0]?.message?.content || '';
+    const parsed = JSON.parse(raw.replace(/```json|```/g, '').trim());
+    const suggestions = (parsed.suggestions || []).filter((s) => typeof s === 'string').slice(0, 3);
+    if (!suggestions.length) throw new Error('empty suggestions');
+    res.json({ suggestions, source: 'ai' });
+  } catch (err) {
+    console.error('AI suggestion failed:', err.message);
+    res.json({ suggestions: offlineSuggestions(lastText), source: 'offline' });
+  }
+});
+
+/* ------------------------------------------------------------------ *
+ * admin
+ * ------------------------------------------------------------------ */
+app.get('/api/admin/overview', requireAdmin, (req, res) => {
+  const files = q.countFiles.get();
+  res.json({
+    users: q.countUsers.get().n,
+    messages: q.countMessages.get().n,
+    messagesToday: q.messagesToday.get().n,
+    rooms: q.publicRooms.all().length,
+    files: files.n,
+    fileBytes: files.bytes,
+    topUsers: q.topUsers.all(),
+    usersList: q.allUsers.all().map((u) => ({ ...u, banned: !!u.banned }))
+  });
+});
+
+app.post('/api/admin/users/:id/ban', requireAdmin, (req, res) => {
+  const target = q.userById.get(Number(req.params.id));
+  if (!target) return res.status(404).json({ error: 'No such user.' });
+  if (target.role === 'admin') return res.status(400).json({ error: 'Admins cannot be suspended.' });
+
+  const banned = req.body?.banned ? 1 : 0;
+  q.setBanned.run(banned, target.id);
+  if (banned) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(target.id);
+  io.to(`user:${target.id}`).emit('account:banned', { banned: !!banned });
+  res.json({ ok: true, banned: !!banned });
+});
+
+app.post('/api/admin/users/:id/role', requireAdmin, (req, res) => {
+  const target = q.userById.get(Number(req.params.id));
+  if (!target) return res.status(404).json({ error: 'No such user.' });
+  const role = req.body?.role === 'admin' ? 'admin' : 'user';
+  q.setRole.run(role, target.id);
+  res.json({ ok: true, role });
+});
+
+app.delete('/api/admin/messages/:id', requireAdmin, (req, res) => {
+  const msg = q.messageById.get(Number(req.params.id));
+  if (!msg) return res.status(404).json({ error: 'Message not found.' });
+  q.deleteMessage.run(msg.id);
+  io.to(`room:${msg.room_id}`).emit('message:delete', { id: msg.id, roomId: msg.room_id });
+  res.json({ ok: true });
+});
+
+// A signed-in user can delete their own message.
+app.delete('/api/messages/:id', requireAuth, (req, res) => {
+  const msg = q.messageById.get(Number(req.params.id));
+  if (!msg) return res.status(404).json({ error: 'Message not found.' });
+  if (msg.user_id !== req.user.id && req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'You can only delete your own messages.' });
+  }
+  q.deleteMessage.run(msg.id);
+  io.to(`room:${msg.room_id}`).emit('message:delete', { id: msg.id, roomId: msg.room_id });
+  res.json({ ok: true });
 });
 
 /* ------------------------------------------------------------------ *
@@ -323,6 +619,7 @@ io.use((socket, next) => {
   if (!token) return next(new Error('unauthorized'));
   const user = q.sessionUser.get(token);
   if (!user) return next(new Error('unauthorized'));
+  if (user.banned) return next(new Error('banned'));
   socket.data.user = user;
   next();
 });
@@ -351,7 +648,7 @@ io.on('connection', (socket) => {
       const room = q.roomById.get(roomId);
       if (!canAccessRoom(room, user.id)) throw new Error('no access to this conversation');
 
-      const info = q.insertMessage.run(roomId, user.id, body);
+      const info = q.insertMessage.run(roomId, user.id, body, 'text', null);
       const message = q.messageById.get(Number(info.lastInsertRowid));
       io.to(`room:${roomId}`).emit('message:new', message);
       if (typeof ack === 'function') ack({ ok: true, id: message.id });
@@ -378,6 +675,29 @@ io.on('connection', (socket) => {
 
   socket.on('dm:open', () => {
     for (const dm of q.dmRooms.all(`${user.id}:%`, `%:${user.id}`)) socket.join(`room:${dm.id}`);
+  });
+
+  socket.on('read:set', (payload) => {
+    const roomId = Number(payload?.roomId);
+    const messageId = Number(payload?.messageId);
+    const room = q.roomById.get(roomId);
+    if (!canAccessRoom(room, user.id)) return;
+    if (!Number.isInteger(messageId) || messageId <= 0) return;
+    q.upsertRead.run(roomId, user.id, messageId);
+    io.to(`room:${roomId}`).emit('read:update', { roomId, userId: user.id, lastReadId: messageId });
+  });
+
+  // --- WebRTC signalling: the server only relays, media is peer to peer ---
+  socket.on('call:signal', (payload) => {
+    const to = Number(payload?.to);
+    if (!Number.isInteger(to) || to === user.id) return;
+    if (!q.userById.get(to)) return;
+    io.to(`user:${to}`).emit('call:signal', {
+      from: user.id,
+      username: user.username,
+      type: String(payload?.type || '').slice(0, 20),
+      data: payload?.data ?? null
+    });
   });
 
   socket.on('disconnect', () => {

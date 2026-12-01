@@ -66,6 +66,16 @@ async function get(p, cookie) {
   return { status: res.status, json };
 }
 
+
+async function uploadFile(pathname, cookie, bytes, filename, mime) {
+  const form = new FormData();
+  form.append('file', new Blob([bytes], { type: mime }), filename);
+  const res = await fetch(BASE + pathname, { method: 'POST', headers: { Cookie: cookie }, body: form });
+  let json = null;
+  try { json = await res.json(); } catch {}
+  return { status: res.status, json };
+}
+
 function connect(cookie) {
   return new Promise((resolve, reject) => {
     const s = io(BASE, { extraHeaders: { Cookie: cookie }, transports: ['websocket'], reconnection: false });
@@ -216,8 +226,116 @@ async function run() {
   const bootAfter = await get('/api/bootstrap', bob.cookie);
   check('bootstrap lists other users for the DM picker', bootAfter.json.users.length === 2);
 
+
+  // The typing section closed sockA, so open a fresh one for these checks.
+  const sockA2 = await connect(login.cookie);
+  sockA2.emit('room:join', roomId);
+  await new Promise((r) => setTimeout(r, 200));
+
+  console.log('\n-- attachments --');
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64'
+  );
+  const up = await uploadFile(`/api/rooms/${roomId}/upload`, login.cookie, png, 'pixel.png', 'image/png');
+  check('image upload accepted (201)', up.status === 201, JSON.stringify(up.json));
+  check('upload becomes an image message', up.json.message.kind === 'image' && !!up.json.message.file_id);
+
+  const fileRes = await fetch(`${BASE}/api/files/${up.json.message.file_id}`, { headers: { Cookie: login.cookie } });
+  const fileBytes = Buffer.from(await fileRes.arrayBuffer());
+  check('file is served back with its type', fileRes.status === 200 &&
+    fileRes.headers.get('content-type') === 'image/png', fileRes.status + ' ' + fileRes.headers.get('content-type'));
+  check('served bytes match what was uploaded', fileBytes.equals(png), fileBytes.length + ' vs ' + png.length);
+
+  const exe = await uploadFile(`/api/rooms/${roomId}/upload`, login.cookie, Buffer.from('MZ'), 'virus.exe', 'application/x-msdownload');
+  check('executables are refused (400)', exe.status === 400, JSON.stringify(exe.json));
+
+  const anonFile = await fetch(`${BASE}/api/files/${up.json.message.file_id}`);
+  check('file download requires sign-in (401)', anonFile.status === 401);
+
+  console.log('\n-- read receipts --');
+  const aliceMsg = up.json.message;
+  const readSeen = waitFor(sockA2, 'read:update');
+  sockB.emit('read:set', { roomId, messageId: aliceMsg.id });
+  const readEvent = await readSeen;
+  check('sender is told the message was read', readEvent.lastReadId === aliceMsg.id && readEvent.roomId === roomId);
+
+  const dmRead = await get(`/api/rooms/${dmId}/messages`, login.cookie);
+  check('DM history exposes the other person\'s read position',
+    Array.isArray(dmRead.json.reads) && dmRead.json.reads.length === 1);
+
+  console.log('\n-- search --');
+  const found = await get('/api/search?q=hello', login.cookie);
+  check('search finds a message by text', found.json.results.length >= 1 &&
+    found.json.results.some((r) => r.body.includes('hello from bob')), JSON.stringify(found.json.results).slice(0, 120));
+
+  const notMine = await get('/api/search?q=secret', carol.cookie);
+  check('search never leaks a DM the user is not in', notMine.json.results.length === 0,
+    JSON.stringify(notMine.json.results));
+
+  const shortTerm = await get('/api/search?q=a', login.cookie);
+  check('one-letter searches return nothing', shortTerm.json.results.length === 0);
+
+  console.log('\n-- smart replies --');
+  const ai = await post('/api/ai/suggest', { roomId }, login.cookie);
+  check('smart replies return three options', ai.status === 200 && ai.json.suggestions.length === 3,
+    JSON.stringify(ai.json));
+  check('without an API key it uses offline suggestions', ai.json.source === 'offline');
+
+  console.log('\n-- admin --');
+  const overview = await get('/api/admin/overview', login.cookie);
+  check('first account is the admin and sees stats', overview.status === 200 && overview.json.users === 3,
+    JSON.stringify(overview.json).slice(0, 100));
+  check('overview counts messages and files', overview.json.messages > 0 && overview.json.files === 1);
+
+  const forbidden = await get('/api/admin/overview', bob.cookie);
+  check('normal users cannot open the admin API (403)', forbidden.status === 403);
+
+  const bobId = boot.json.users.find((u) => u.username === 'bob').id;
+  const carolId = boot.json.users.find((u) => u.username === 'carol').id;
+
+  const deleteForeign = await fetch(`${BASE}/api/messages/${got.id}`, { method: 'DELETE', headers: { Cookie: carol.cookie } });
+  check('cannot delete someone else\'s message (403)', deleteForeign.status === 403);
+
+  const deleteOwn = await fetch(`${BASE}/api/messages/${got.id}`, { method: 'DELETE', headers: { Cookie: bob.cookie } });
+  check('author can delete their own message', deleteOwn.status === 200);
+
+  const afterDelete = await get(`/api/rooms/${roomId}/messages`, login.cookie);
+  check('deleted message disappears from history',
+    !afterDelete.json.messages.some((m) => m.id === got.id));
+
+  const ban = await post(`/api/admin/users/${carolId}/ban`, { banned: true }, login.cookie);
+  check('admin can suspend a user', ban.status === 200 && ban.json.banned === true);
+
+  const bannedLogin = await post('/api/login', { username: 'carol', password: 'hunter2hunter2' });
+  check('suspended user cannot sign in (403)', bannedLogin.status === 403, JSON.stringify(bannedLogin.json));
+
+  const bannedSession = await get('/api/bootstrap', carol.cookie);
+  check('suspended user loses their existing session', bannedSession.json.user === null);
+
+  const banAdmin = await post(`/api/admin/users/${bobId}/role`, { role: 'admin' }, login.cookie);
+  check('admin can promote another user', banAdmin.status === 200 && banAdmin.json.role === 'admin');
+  await post(`/api/admin/users/${bobId}/role`, { role: 'user' }, login.cookie);
+
+  const unban = await post(`/api/admin/users/${carolId}/ban`, { banned: false }, login.cookie);
+  check('admin can lift a suspension', unban.status === 200 && unban.json.banned === false);
+
+  const carolBack = await post('/api/login', { username: 'carol', password: 'hunter2hunter2' });
+  check('unsuspended user can sign in again', carolBack.status === 200);
+
+  console.log('\n-- call signalling --');
+  const callSeen = waitFor(sockB, 'call:signal');
+  const aliceId = boot.json.user.id;
+  sockA2.emit('call:signal', { to: bobId, type: 'offer', data: { sdp: 'fake-offer' } });
+  const callEvent = await callSeen;
+  check('call offer is relayed to the other user', callEvent.from === aliceId && callEvent.type === 'offer');
+
+  const toSelf = waitFor(sockA2, 'call:signal', 1200).then(() => true).catch(() => false);
+  sockA2.emit('call:signal', { to: aliceId, type: 'offer', data: {} });
+  check('a call signal to yourself is ignored', (await toSelf) === false);
+
   console.log('\n-- persistence across restart --');
-  sockB.disconnect(); sockB2.disconnect(); carolSock.disconnect();
+  sockA2.disconnect(); sockB.disconnect(); sockB2.disconnect(); carolSock.disconnect();
   await stopServer(server);
   server = await startServer();
   const afterRestart = await get(`/api/rooms/${roomId}/messages`, login.cookie);

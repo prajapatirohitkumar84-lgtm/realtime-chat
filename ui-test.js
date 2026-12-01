@@ -56,7 +56,13 @@ async function run() {
   const browser = await puppeteer.launch({
     executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined,
     channel: process.env.PUPPETEER_EXECUTABLE_PATH ? undefined : 'chrome',
-    args: ['--no-sandbox', '--disable-dev-shm-usage'],
+    args: [
+      '--no-sandbox',
+      '--disable-dev-shm-usage',
+      '--use-fake-device-for-media-stream',
+      '--use-fake-ui-for-media-stream',
+      '--autoplay-policy=no-user-gesture-required'
+    ],
     defaultViewport: { width: 1280, height: 800 }
   });
 
@@ -66,9 +72,12 @@ async function run() {
     page.on('pageerror', (e) => errors.push(`${who} pageerror: ${e.message}`));
   };
 
+  const permissions = ['camera', 'microphone', 'notifications'];
   const ctxA = await browser.createBrowserContext();
   const ctxB = await browser.createBrowserContext();
+  await ctxA.overridePermissions(BASE, permissions);
   const alice = await ctxA.newPage();
+  await ctxB.overridePermissions(BASE, permissions);
   const bob = await ctxB.newPage();
   watch(alice, 'alice'); watch(bob, 'bob');
 
@@ -144,6 +153,79 @@ async function run() {
     () => [...document.querySelectorAll('#room-list li')].some((n) => n.textContent.includes('release-notes')),
     { timeout: 5000 });
   check('channel appears in the other user\'s sidebar live', true);
+
+
+  console.log('\n-- read receipts --');
+  await alice.click('#dm-list li');
+  await alice.waitForFunction(() => document.querySelector('#chat-name').textContent === 'bob', { timeout: 5000 });
+  await new Promise((r) => setTimeout(r, 800));
+  const readTicks = await alice.$$eval('.ticks', (nodes) => nodes.filter((n) => n.classList.contains('read')).length);
+  check('sender sees ✓✓ after the other person opens the chat', readTicks > 0, `${readTicks} read ticks`);
+
+  console.log('\n-- attachments --');
+  const pngPath = path.join(__dirname, 'shots', 'upload.png');
+  fs.writeFileSync(pngPath, Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
+  const fileInput = await alice.$('#file-input');
+  await fileInput.uploadFile(pngPath);
+  await alice.waitForSelector('#messages img.msg-image', { timeout: 10000 });
+  const imgOk = await alice.$eval('#messages img.msg-image', (img) => img.complete && img.naturalWidth > 0);
+  check('uploaded image renders in the chat', imgOk);
+
+  await bob.waitForSelector('#messages img.msg-image', { timeout: 10000 });
+  check('the other user receives the image live', true);
+
+  console.log('\n-- smart replies --');
+  await alice.click('#suggest');
+  await alice.waitForSelector('#suggestions .chip:not(.muted)', { timeout: 6000 });
+  const chips = await alice.$$eval('#suggestions .chip:not(.muted)', (n) => n.map((x) => x.textContent));
+  check('three smart replies are offered', chips.length === 3, JSON.stringify(chips));
+
+  await alice.click('#suggestions .chip:not(.muted)');
+  const filled = await alice.$eval('#input', (el) => el.value);
+  check('clicking a suggestion fills the composer', filled.length > 0);
+  await alice.$eval('#input', (el) => { el.value = ''; });
+
+  console.log('\n-- search --');
+  await alice.type('#search', 'Private note');
+  await alice.waitForSelector('#search-results:not([hidden]) li', { timeout: 6000 });
+  const hits = await alice.$eval('#search-results', (el) => el.innerText);
+  check('search finds an earlier message', hits.includes('Private note'), hits.slice(0, 80));
+  await alice.$eval('#search', (el) => { el.value = ''; el.dispatchEvent(new Event('input')); });
+
+  console.log('\n-- voice/video call --');
+  await alice.click('#call-video');
+  await bob.waitForSelector('#call-modal:not([hidden])', { timeout: 10000 });
+  check('the other person sees an incoming call', true);
+
+  await bob.evaluate(() => {
+    const btn = [...document.querySelectorAll('.call-controls .btn')].find((b) => b.textContent === 'Accept');
+    if (btn) btn.click();
+  });
+  await bob.waitForFunction(() => {
+    const v = document.getElementById('remote-video');
+    return v && v.srcObject && v.srcObject.getVideoTracks().length > 0;
+  }, { timeout: 20000 }).catch(() => {});
+  const remoteLive = await bob.$eval('#remote-video', (v) => !!(v.srcObject && v.srcObject.getTracks().length));
+  check('call connects and remote video streams', remoteLive);
+  await alice.screenshot({ path: `${SHOTS}/06-call.png` });
+
+  await alice.click('#call-end');
+  await new Promise((r) => setTimeout(r, 500));
+  const callClosed = await alice.$eval('#call-modal', (el) => el.hidden);
+  check('ending the call closes the window', callClosed);
+
+  console.log('\n-- admin dashboard --');
+  const bobHasAdmin = await bob.$eval('#admin-btn', (el) => el.hidden);
+  check('normal users do not see the admin button', bobHasAdmin);
+
+  await alice.click('#admin-btn');
+  await alice.waitForSelector('#admin-modal:not([hidden]) .stat', { timeout: 6000 });
+  const adminText = await alice.$eval('#admin-body', (el) => el.innerText);
+  check('admin dashboard shows stats', /Users/i.test(adminText) && /Messages/i.test(adminText), adminText.slice(0, 80));
+  check('admin dashboard lists people', adminText.includes('bob'), adminText.slice(0, 120));
+  await alice.screenshot({ path: `${SHOTS}/07-admin.png` });
+  await alice.click('#admin-close');
 
   console.log('\n-- mobile layout --');
   const phone = await ctxB.newPage();

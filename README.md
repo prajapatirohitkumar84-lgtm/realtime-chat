@@ -1,6 +1,7 @@
 # Chat
 
-A real-time chat app: channels, direct messages, message history and accounts.
+A real-time chat app: channels, direct messages, file sharing, read receipts,
+search, an admin dashboard, voice/video calls and accounts.
 One Node process, one SQLite file, no external services to sign up for.
 
 ## What it does
@@ -17,6 +18,21 @@ One Node process, one SQLite file, no external services to sign up for.
 - **Safe rendering** — messages are inserted with `textContent`, so typed HTML or
   script tags show up as plain text and never run.
 - **Mobile** — the sidebar becomes a slide-out drawer under 760px.
+- **File sharing** — attach an image or any file up to 10 MB. Images render inline
+  and open in a viewer; executables are refused. Downloads are access-checked, so a
+  file in a DM cannot be opened by anyone outside that DM.
+- **Read receipts** — in a direct message, your own messages show ✓ when sent and a
+  blue ✓✓ once the other person has actually opened the chat.
+- **Search** — searches the text of every message you are allowed to see. A DM you
+  are not part of never appears in someone else's results.
+- **Smart replies** — three suggested replies above the composer. Uses an AI model
+  when `AI_API_KEY` is set, and falls back to local keyword-based suggestions
+  (marked "Quick replies") when it is not.
+- **Admin dashboard** — the first account created is the admin. Stats (users,
+  messages, files, storage), suspend/unsuspend people, promote to admin, and
+  delete any message. Suspended users are logged out and cannot sign in.
+- **Voice and video calls** — 1-to-1 calls inside a direct message, WebRTC peer to
+  peer with Socket.IO carrying only the signalling. See the caveats below.
 
 ## Run it locally
 
@@ -81,6 +97,9 @@ systemd or pm2 so it restarts on reboot.
 | `PORT` | `3000` | Port to listen on. Most hosts set this for you. |
 | `DATABASE_PATH` | `./data/chat.db` | SQLite file. Point it at a mounted volume in production. |
 | `NODE_ENV` | — | Set to `production` on a live host. |
+| `AI_API_KEY` | — | Optional. Enables AI smart replies (OpenAI-compatible API). |
+| `AI_API_URL` | `https://api.openai.com/v1/chat/completions` | Optional. Any OpenAI-compatible endpoint. |
+| `AI_MODEL` | `gpt-4o-mini` | Optional. Model name for smart replies. |
 
 Tested on Node 22, 24 and 26. `better-sqlite3` v13 is pinned deliberately: v11 and
 earlier have no prebuilt binary for Node 24+, so `npm install` tries to compile
@@ -92,8 +111,8 @@ from the `X-Forwarded-Proto` header.
 ## Files
 
 ```
-server.js          HTTP routes, session auth, Socket.IO events, access checks
-db.js              schema, prepared statements, starter channels
+server.js          HTTP routes, session auth, uploads, search, admin, AI, Socket.IO
+db.js              schema, migrations, prepared statements, starter channels
 public/index.html  sign-in card and app shell
 public/app.js      client state, rendering, socket wiring
 public/styles.css  styling, including the mobile drawer
@@ -103,14 +122,42 @@ Dockerfile         multi-stage build with a /data volume
 render.yaml        Render blueprint with a persistent disk
 ```
 
+## Calls need a STUN server, and a fallback plan
+
+Calls use `stun:stun.l.google.com:19302` and no TURN server. That means:
+
+- Two devices on the **same WiFi** connect reliably.
+- Two devices on **different networks** usually connect, but not always — a strict
+  NAT on either side blocks the media path.
+- If it cannot connect within 15 seconds the call window says so instead of
+  showing a black screen.
+
+For a demo, test the call once on the two devices you will use. If it fails, add a
+TURN server (Metered, Twilio, or your own coturn) to `RTC_CONFIG` in
+`public/app.js` — that is the only change needed.
+
+## Why there is no end-to-end encryption
+
+E2E encryption means the server cannot read messages. That would also break three
+things this app does on purpose: server-side **search**, the **admin dashboard**
+(moderation and stats), and **smart replies** (the model needs the last messages).
+Real products pick one side: WhatsApp encrypts end to end and has no server-side
+search or moderation; Slack and Discord keep messages readable server-side so they
+can index, moderate and add features. This project sits on the Slack side of that
+trade-off. Making DMs end-to-end encrypted while keeping public channels searchable
+is possible, but it is a separate project — not a switch to flip.
+
 ## Limits worth knowing
 
 - **No password reset or email verification** — usernames only, so anyone can
   register. Add email + a reset flow before opening it to the public.
 - **SQLite is single-node.** Fine for a team or a few thousand users. For multiple
   servers behind a load balancer, move to Postgres and use a shared Socket.IO adapter.
-- **No moderation tools.** Anyone can create a channel; there is no delete, ban or report.
-- **No file uploads** — text only.
+- **Moderation is basic.** Admins can suspend people and delete messages. There is
+  no report queue, no message editing and no audit log.
+- **Uploads are stored on local disk** (`data/uploads`). On a host with no
+  persistent disk they vanish on redeploy; for real media use S3 or Cloudinary.
+- **Files are not scanned for malware.** Only the extension is checked.
 - **No read receipts or unread badges** — the DM list reorders on new messages but
   does not count them.
 - Sessions are stored in the database, so signing out on one device leaves other
@@ -118,5 +165,5 @@ render.yaml        Render blueprint with a persistent disk
 
 ## Health check
 
-`GET /healthz` returns `{"ok":true,"build":"v1.1 · 2026-11-30"}`. The build stamp
+`GET /healthz` returns `{"ok":true,"build":"v2.0 · 2026-12-01"}`. The build stamp
 is also shown at the bottom of the sidebar, so you can tell which version is running.
