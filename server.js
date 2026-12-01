@@ -22,7 +22,7 @@ const { Server } = require('socket.io');
 const { db, UPLOAD_DIR } = require('./db');
 
 const PORT = Number(process.env.PORT) || 3000;
-const BUILD = 'v2.0 · 2026-12-01';
+const BUILD = 'v2.1 · 2026-12-01';
 const SESSION_COOKIE = 'chat_sid';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_BODY = 2000;

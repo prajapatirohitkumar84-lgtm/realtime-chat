@@ -32,7 +32,10 @@ One Node process, one SQLite file, no external services to sign up for.
   messages, files, storage), suspend/unsuspend people, promote to admin, and
   delete any message. Suspended users are logged out and cannot sign in.
 - **Voice and video calls** — 1-to-1 calls inside a direct message, WebRTC peer to
-  peer with Socket.IO carrying only the signalling. See the caveats below.
+  peer with Socket.IO carrying only the signalling. You can turn the camera on in
+  the middle of a voice call, and share your screen in either kind of call; the
+  connection renegotiates so the other person sees it without rejoining. See the
+  caveats below.
 
 ## Run it locally
 
@@ -132,6 +135,9 @@ Calls use `stun:stun.l.google.com:19302` and no TURN server. That means:
 - If it cannot connect within 15 seconds the call window says so instead of
   showing a black screen.
 
+Screen sharing uses the browser's own picker (`getDisplayMedia`), so it needs
+HTTPS or localhost — Render gives you HTTPS, so it works there.
+
 For a demo, test the call once on the two devices you will use. If it fails, add a
 TURN server (Metered, Twilio, or your own coturn) to `RTC_CONFIG` in
 `public/app.js` — that is the only change needed.
@@ -165,5 +171,5 @@ is possible, but it is a separate project — not a switch to flip.
 
 ## Health check
 
-`GET /healthz` returns `{"ok":true,"build":"v2.0 · 2026-12-01"}`. The build stamp
+`GET /healthz` returns `{"ok":true,"build":"v2.1 · 2026-12-01"}`. The build stamp
 is also shown at the bottom of the sidebar, so you can tell which version is running.

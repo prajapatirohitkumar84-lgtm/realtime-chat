@@ -554,3 +554,16 @@ button { font: inherit; cursor: pointer; }
   .modal { padding: 10px; }
   .videos { aspect-ratio: 4 / 3; }
 }
+
+.remote-hint {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 13px;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+.call-controls { flex-wrap: wrap; }

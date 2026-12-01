@@ -61,7 +61,10 @@ async function run() {
       '--disable-dev-shm-usage',
       '--use-fake-device-for-media-stream',
       '--use-fake-ui-for-media-stream',
-      '--autoplay-policy=no-user-gesture-required'
+      '--autoplay-policy=no-user-gesture-required',
+      '--auto-select-desktop-capture-source=Entire screen',
+      '--enable-usermedia-screen-capturing',
+      '--allow-http-screen-capture'
     ],
     defaultViewport: { width: 1280, height: 800 }
   });
@@ -214,6 +217,44 @@ async function run() {
   await new Promise((r) => setTimeout(r, 500));
   const callClosed = await alice.$eval('#call-modal', (el) => el.hidden);
   check('ending the call closes the window', callClosed);
+
+
+  console.log('\n-- voice call upgrades to video --');
+  const tracksOn = async () => bob.evaluate(() => {
+    const v = document.getElementById('remote-video');
+    return v.srcObject ? v.srcObject.getTracks().map((t) => t.kind) : [];
+  });
+
+  await alice.click('#call-audio');
+  await bob.waitForSelector('#call-modal:not([hidden])', { timeout: 10000 });
+  await bob.evaluate(() => {
+    const btn = [...document.querySelectorAll('.call-controls .btn')].find((b) => b.textContent === 'Accept');
+    if (btn) btn.click();
+  });
+  await new Promise((r) => setTimeout(r, 2000));
+  const voiceTracks = await tracksOn();
+  check('a voice call starts with audio only', voiceTracks.includes('audio') && !voiceTracks.includes('video'),
+    JSON.stringify(voiceTracks));
+
+  await alice.evaluate(() => document.getElementById('call-cam').click());
+  await new Promise((r) => setTimeout(r, 3000));
+  const upgraded = await tracksOn();
+  check('turning the camera on mid-call sends video to the other person',
+    upgraded.includes('video'), JSON.stringify(upgraded));
+
+  console.log('\n-- screen sharing --');
+  await alice.evaluate(() => document.getElementById('call-share').click());
+  await new Promise((r) => setTimeout(r, 2000));
+  const sharing = await alice.$eval('#call-share', (el) => el.textContent);
+  check('screen share starts', sharing === 'Stop sharing', sharing);
+
+  await alice.evaluate(() => document.getElementById('call-share').click());
+  await new Promise((r) => setTimeout(r, 800));
+  const stopped = await alice.$eval('#call-share', (el) => el.textContent);
+  check('screen share stops again', stopped === 'Share screen', stopped);
+
+  await alice.click('#call-end');
+  await new Promise((r) => setTimeout(r, 400));
 
   console.log('\n-- admin dashboard --');
   const bobHasAdmin = await bob.$eval('#admin-btn', (el) => el.hidden);

@@ -38,7 +38,8 @@ const els = {
   callAudio: $('call-audio'), callVideo: $('call-video'),
   callModal: $('call-modal'), callTitle: $('call-title'), callStatus: $('call-status'),
   callMute: $('call-mute'), callCam: $('call-cam'), callEnd: $('call-end'),
-  localVideo: $('local-video'), remoteVideo: $('remote-video'),
+  localVideo: $('local-video'), remoteVideo: $('remote-video'), remoteHint: $('remote-hint'),
+  callShare: $('call-share'),
   lightbox: $('lightbox'), lightboxImg: $('lightbox-img')
 };
 
@@ -788,8 +789,23 @@ async function getMedia(video) {
 
 function newPeer(peerId, video) {
   const pc = new RTCPeerConnection(RTC_CONFIG);
-  const call = { pc, peerId, video, stream: null, incoming: null, muted: false, camOff: !video, connected: false };
+  const call = {
+    pc, peerId, video, stream: null, incoming: null,
+    muted: false, camOff: !video, connected: false,
+    started: false, sharing: false, cameraTrack: null
+  };
   state.call = call;
+
+  // Fires when a track is added to an open call (camera turned on, screen
+  // shared). The first offer is sent by startCall, so skip that one.
+  pc.onnegotiationneeded = async () => {
+    if (!call.started || state.call !== call) return;
+    try {
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      state.socket.emit('call:signal', { to: peerId, type: 'offer', data: offer, renegotiate: true });
+    } catch { /* ignore */ }
+  };
 
   // Without a TURN server some networks never connect. Say so instead of
   // leaving the user staring at a black screen.
@@ -810,6 +826,7 @@ function newPeer(peerId, video) {
     call.connected = true;
     clearTimeout(call.watchdog);
     setCallStatus('Connected');
+    updateRemoteHint();
     resumeVideos();
   };
 
@@ -839,7 +856,16 @@ function resumeVideos() {
 function showCallModal(title) {
   els.callTitle.textContent = title;
   els.callModal.hidden = false;
+  updateRemoteHint();
   resumeVideos();
+}
+
+// "Camera off" placeholder over the remote video while no video is arriving.
+function updateRemoteHint() {
+  const stream = els.remoteVideo.srcObject;
+  const hasVideo = !!(stream && stream.getVideoTracks().length);
+  els.remoteHint.hidden = hasVideo;
+  els.remoteHint.textContent = hasVideo ? '' : 'Camera off';
 }
 
 async function startCall(video) {
@@ -864,6 +890,7 @@ async function startCall(video) {
 
     const offer = await call.pc.createOffer();
     await call.pc.setLocalDescription(offer);
+    call.started = true;
     state.socket.emit('call:signal', { to: peerId, type: 'offer', data: offer });
 
     showCallModal(video ? 'Video call' : 'Voice call');
@@ -882,11 +909,15 @@ async function acceptCall(incoming) {
     call.stream = await getMedia(incoming.video);
     els.localVideo.srcObject = call.stream;
     els.localVideo.muted = true;
-    for (const track of call.stream.getTracks()) call.pc.addTrack(track, call.stream);
+    for (const track of call.stream.getTracks()) {
+      call.pc.addTrack(track, call.stream);
+      if (track.kind === 'video') call.cameraTrack = track;
+    }
 
     await call.pc.setRemoteDescription(new RTCSessionDescription(incoming.data));
     const answer = await call.pc.createAnswer();
     await call.pc.setLocalDescription(answer);
+    call.started = true;
     state.socket.emit('call:signal', { to: incoming.from, type: 'answer', data: answer });
 
     for (const candidate of state.pendingIce) {
@@ -926,6 +957,18 @@ function endCall(notifyPeer = true) {
 
 async function handleSignal(signal) {
   if (signal.type === 'offer') {
+    // A second offer from the same person mid-call means they turned the
+    // camera on or started sharing a screen: renegotiate, do not re-ring.
+    if (state.call && state.call.peerId === signal.from && state.call.started) {
+      try {
+        await state.call.pc.setRemoteDescription(new RTCSessionDescription(signal.data));
+        const answer = await state.call.pc.createAnswer();
+        await state.call.pc.setLocalDescription(answer);
+        state.socket.emit('call:signal', { to: signal.from, type: 'answer', data: answer });
+      } catch { /* ignore */ }
+      return;
+    }
+
     if (state.call) {
       state.socket.emit('call:signal', { to: signal.from, type: 'busy', data: null });
       return;
@@ -995,13 +1038,68 @@ function showIncoming(incoming) {
 const DEFAULT_CONTROLS = `
   <button class="btn" id="call-mute">Mute</button>
   <button class="btn" id="call-cam">Camera off</button>
+  <button class="btn" id="call-share">Share screen</button>
   <button class="btn danger" id="call-end">End call</button>`;
 function defaultControls() { return DEFAULT_CONTROLS; }
+
+async function toggleScreenShare() {
+  const call = state.call;
+  if (!call) return;
+
+  if (call.sharing) {
+    await stopScreenShare();
+    return;
+  }
+
+  let display;
+  try {
+    display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+  } catch {
+    return;   // the user cancelled the picker
+  }
+
+  const track = display.getVideoTracks()[0];
+  if (!track) return;
+
+  call.shareStream = display;
+  const sender = call.pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+
+  if (sender) {
+    await sender.replaceTrack(track);          // no renegotiation needed
+  } else {
+    call.pc.addTrack(track, display);          // triggers onnegotiationneeded
+  }
+
+  call.sharing = true;
+  track.onended = () => stopScreenShare();
+  if (els.callShare) els.callShare.textContent = 'Stop sharing';
+  setCallStatus('Sharing your screen');
+}
+
+async function stopScreenShare() {
+  const call = state.call;
+  if (!call || !call.sharing) return;
+
+  const sender = call.pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+  if (sender) {
+    try { await sender.replaceTrack(call.cameraTrack || null); } catch { /* ignore */ }
+  }
+  if (call.shareStream) {
+    call.shareStream.getTracks().forEach((t) => t.stop());
+    call.shareStream = null;
+  }
+  call.sharing = false;
+  if (els.callShare) els.callShare.textContent = 'Share screen';
+  setCallStatus('Connected');
+}
 
 function bindControls() {
   els.callMute = $('call-mute');
   els.callCam = $('call-cam');
+  els.callShare = $('call-share');
   els.callEnd = $('call-end');
+
+  els.callShare.addEventListener('click', () => toggleScreenShare());
 
   els.callEnd.addEventListener('click', () => endCall());
   els.callMute.addEventListener('click', () => {
@@ -1022,12 +1120,18 @@ function bindControls() {
       return;
     }
     // No camera in the call yet — add one.
-    navigator.mediaDevices.getUserMedia({ video: true }).then(async (stream) => {
+    // Voice call: turn the camera on mid-call. Adding the track makes the
+    // browser fire onnegotiationneeded, which sends a fresh offer.
+    navigator.mediaDevices.getUserMedia({ video: true }).then((stream) => {
       const videoTrack = stream.getVideoTracks()[0];
+      if (!state.call) return;
       state.call.stream.addTrack(videoTrack);
+      state.call.cameraTrack = videoTrack;
       state.call.pc.addTrack(videoTrack, state.call.stream);
       els.localVideo.srcObject = state.call.stream;
+      els.localVideo.play().catch(() => {});
       els.callCam.textContent = 'Camera off';
+      setCallStatus('Turning camera on…');
     }).catch(() => alert('Camera not available.'));
   });
 }
