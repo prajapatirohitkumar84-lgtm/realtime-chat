@@ -17,7 +17,18 @@ One Node process, one SQLite file, no external services to sign up for.
 - **History** — every message is stored in SQLite and the last 100 load when you open a conversation.
 - **Safe rendering** — messages are inserted with `textContent`, so typed HTML or
   script tags show up as plain text and never run.
-- **Mobile** — the sidebar becomes a slide-out drawer under 760px.
+- **Teams-style layout** — an icon rail on the left switches the list column
+  between Chat, Calls, Activity, Channels and Files, with the conversation on the
+  right. Unread activity shows as a badge on the rail.
+- **Call history** — every call is recorded with direction, type, status and
+  duration. Missed calls are marked, and clicking one opens that DM.
+- **Activity feed** — unread direct messages and missed calls in one list, newest
+  first, each clickable.
+- **Files** — every file shared in a channel or in your own DMs, with who sent it,
+  where, its size and when. Files from other people's DMs never appear.
+- **Light and dark themes** — toggle in the rail or the profile menu; the choice is
+  remembered in the browser.
+- **Mobile** — the list column becomes a slide-out drawer under 760px, next to the rail.
 - **File sharing** — attach an image or any file up to 10 MB. Images render inline
   and open in a viewer; executables are refused. Downloads are access-checked, so a
   file in a DM cannot be opened by anyone outside that DM.
@@ -171,5 +182,5 @@ is possible, but it is a separate project — not a switch to flip.
 
 ## Health check
 
-`GET /healthz` returns `{"ok":true,"build":"v2.1 · 2026-12-01"}`. The build stamp
+`GET /healthz` returns `{"ok":true,"build":"v3.0 · 2026-12-02"}`. The build stamp
 is also shown at the bottom of the sidebar, so you can tell which version is running.

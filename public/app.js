@@ -17,7 +17,11 @@ const state = {
   lastTyping: 0,
   call: null,            // { pc, otherId, stream, video, incoming }
   pendingIce: [],
-  searchTimer: null
+  searchTimer: null,
+  section: 'chat',
+  calls: [],
+  activity: [],
+  files: []
 };
 
 const $ = (id) => document.getElementById(id);
@@ -40,6 +44,10 @@ const els = {
   callMute: $('call-mute'), callCam: $('call-cam'), callEnd: $('call-end'),
   localVideo: $('local-video'), remoteVideo: $('remote-video'), remoteHint: $('remote-hint'),
   callShare: $('call-share'),
+  panelBody: $('panel-body'), panelTitle: $('panel-title'), panelActions: $('panel-actions'),
+  searchWrap: $('search-wrap'), profileBtn: $('profile-btn'), profileMenu: $('profile-menu'),
+  themeToggle: $('theme-toggle'), themeMenu: $('theme-menu'), meRole: $('me-role'),
+  badgeChat: $('badge-chat'), badgeActivity: $('badge-activity'),
   lightbox: $('lightbox'), lightboxImg: $('lightbox-img')
 };
 
@@ -131,7 +139,11 @@ async function enterApp() {
   els.meName.textContent = data.user.username;
   els.meAvatar.textContent = data.user.username.slice(0, 1);
   els.build.textContent = data.build;
+  els.meRole.textContent = data.user.role === 'admin' ? 'Admin' : 'Member';
+  els.profileBtn.textContent = data.user.username.slice(0, 1);
   els.adminBtn.hidden = data.user.role !== 'admin';
+  applyTheme(localStorage.getItem('chat-theme') || 'dark');
+  loadActivity();
   els.notifyBtn.hidden = !('Notification' in window) || Notification.permission !== 'default';
 
   els.auth.hidden = true;
@@ -153,7 +165,64 @@ document.addEventListener('DOMContentLoaded', () => {
  * sidebar
  * ------------------------------------------------------------------ */
 function renderSidebar() {
-  els.roomList.innerHTML = '';
+  const body = els.panelBody;
+  if (!body) return;
+
+  els.panelTitle.textContent = SECTIONS[state.section].title;
+  els.panelActions.innerHTML = '';
+  els.searchWrap.hidden = state.section !== 'chat';
+  els.searchResults.hidden = true;
+  body.innerHTML = '';
+
+  if (state.section === 'chat') renderChatPanel(body);
+  else if (state.section === 'teams') renderTeamsPanel(body);
+  else if (state.section === 'calls') renderCallsPanel(body);
+  else if (state.section === 'activity') renderActivityPanel(body);
+  else renderFilesPanel(body);
+}
+
+const SECTIONS = {
+  chat: { title: 'Chat' },
+  calls: { title: 'Calls' },
+  activity: { title: 'Activity' },
+  teams: { title: 'Channels' },
+  files: { title: 'Files' }
+};
+
+function sectionTitle(text, action) {
+  const row = document.createElement('div');
+  row.className = 'nav-title';
+  const span = document.createElement('span');
+  span.textContent = text;
+  row.append(span);
+
+  if (action) {
+    const btn = document.createElement('button');
+    btn.className = 'icon-btn';
+    if (action.id) btn.id = action.id;
+    btn.title = action.title;
+    btn.setAttribute('aria-label', action.title);
+    btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
+    btn.addEventListener('click', action.onClick);
+    row.append(btn);
+  }
+  return row;
+}
+
+function emptyRow(text) {
+  const li = document.createElement('li');
+  li.className = 'muted';
+  li.style.cursor = 'default';
+  li.textContent = text;
+  return li;
+}
+
+function renderChatPanel(body) {
+  body.append(sectionTitle('Channels', { id: 'new-room', title: 'New channel', onClick: promptNewRoom }));
+
+  const roomList = document.createElement('ul');
+  roomList.className = 'list';
+  roomList.id = 'room-list';
   for (const room of state.rooms) {
     const li = document.createElement('li');
     li.dataset.id = room.id;
@@ -169,10 +238,15 @@ function renderSidebar() {
 
     li.append(tag, label);
     li.addEventListener('click', () => openRoom({ id: room.id, kind: 'room', name: room.name }));
-    els.roomList.append(li);
+    roomList.append(li);
   }
+  body.append(roomList);
 
-  els.dmList.innerHTML = '';
+  body.append(sectionTitle('Direct messages', { id: 'new-dm', title: 'New direct message', onClick: toggleDmPicker }));
+
+  const dmList = document.createElement('ul');
+  dmList.className = 'list';
+  dmList.id = 'dm-list';
   for (const dm of state.dms) {
     const li = document.createElement('li');
     li.dataset.id = dm.id;
@@ -190,63 +264,287 @@ function renderSidebar() {
     li.addEventListener('click', () => openRoom({
       id: dm.id, kind: 'dm', name: dm.username, otherId: dm.otherId
     }));
-    els.dmList.append(li);
+    dmList.append(li);
   }
+  body.append(dmList);
+
+  const picker = document.createElement('ul');
+  picker.className = 'list users';
+  picker.id = 'user-picker';
+  picker.hidden = true;
+  body.append(picker);
+
+  body.append(sectionTitle('Online'));
+
+  const online = document.createElement('ul');
+  online.className = 'list online';
+  online.id = 'online-list';
+  body.append(online);
 
   renderOnline();
 }
 
-function renderOnline() {
-  els.onlineList.innerHTML = '';
-  for (const person of state.online) {
+function renderTeamsPanel(body) {
+  body.append(sectionTitle('Your channels', { id: 'new-room', title: 'New channel', onClick: promptNewRoom }));
+
+  const list = document.createElement('ul');
+  list.className = 'list cards';
+  list.id = 'room-list';
+
+  for (const room of state.rooms) {
     const li = document.createElement('li');
-    li.style.cursor = 'default';
+    li.className = 'card-row';
+    if (state.active && state.active.kind === 'room' && state.active.id === room.id) li.classList.add('active');
 
-    const dot = document.createElement('span');
-    dot.className = 'dot-online';
+    const badge = document.createElement('span');
+    badge.className = 'card-icon';
+    badge.textContent = '#';
 
-    const label = document.createElement('span');
-    label.className = 'label';
-    label.textContent = person.username + (state.me && person.id === state.me.id ? ' (you)' : '');
+    const text = document.createElement('span');
+    text.className = 'card-text';
 
-    li.append(dot, label);
-    els.onlineList.append(li);
+    const name = document.createElement('strong');
+    name.textContent = room.name;
+
+    const sub = document.createElement('span');
+    sub.className = 'muted';
+    sub.textContent = 'Open channel';
+
+    text.append(name, sub);
+    li.append(badge, text);
+    li.addEventListener('click', () => openRoom({ id: room.id, kind: 'room', name: room.name }));
+    list.append(li);
   }
-  els.onlineCount.textContent = `${state.online.length} online`;
+  body.append(list);
+}
+
+function renderCallsPanel(body) {
+  const list = document.createElement('ul');
+  list.className = 'list cards';
+  list.id = 'call-list';
+
+  if (!state.calls.length) {
+    list.append(emptyRow('No calls yet. Open a direct message and press the phone icon.'));
+  }
+
+  for (const call of state.calls) {
+    const li = document.createElement('li');
+    li.className = 'card-row';
+
+    const badge = document.createElement('span');
+    badge.className = 'card-icon ' + (call.status === 'missed' ? 'missed' : call.direction);
+    badge.textContent = call.kind === 'video' ? '🎥' : '📞';
+
+    const text = document.createElement('span');
+    text.className = 'card-text';
+
+    const name = document.createElement('strong');
+    name.textContent = call.peerName;
+
+    const sub = document.createElement('span');
+    sub.className = 'muted';
+    sub.textContent = callSubtitle(call);
+
+    text.append(name, sub);
+    li.append(badge, text);
+    li.addEventListener('click', () => openDmWith(call.peerId, call.peerName));
+    list.append(li);
+  }
+  body.append(list);
+}
+
+function callSubtitle(call) {
+  const parts = [];
+  parts.push(call.direction === 'outgoing' ? 'Outgoing' : 'Incoming');
+  if (call.status === 'missed') parts.push('missed');
+  else if (call.duration > 0) parts.push(formatDuration(call.duration));
+  else if (call.status === 'ringing' || call.status === 'answered') parts.push('not ended');
+  parts.push(relativeTime(call.startedAt));
+  return parts.join(' · ');
+}
+
+function formatDuration(seconds) {
+  const m = Math.floor(seconds / 60);
+  const sec = seconds % 60;
+  return m > 0 ? `${m}m ${sec}s` : `${sec}s`;
+}
+
+function relativeTime(ts) {
+  const d = new Date(String(ts).replace(' ', 'T') + 'Z');
+  const diff = (Date.now() - d.getTime()) / 1000;
+  if (diff < 60) return 'just now';
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+}
+
+function renderActivityPanel(body) {
+  const list = document.createElement('ul');
+  list.className = 'list cards';
+  list.id = 'activity-list';
+
+  if (!state.activity.length) {
+    list.append(emptyRow('Nothing new. Unread direct messages and missed calls appear here.'));
+  }
+
+  for (const item of state.activity) {
+    const li = document.createElement('li');
+    li.className = 'card-row';
+
+    const badge = document.createElement('span');
+    badge.className = 'card-icon ' + (item.type === 'call' ? 'missed' : 'incoming');
+    badge.textContent = item.type === 'call' ? '📞' : '💬';
+
+    const text = document.createElement('span');
+    text.className = 'card-text';
+
+    const name = document.createElement('strong');
+    name.textContent = item.title;
+
+    const sub = document.createElement('span');
+    sub.className = 'muted';
+    sub.textContent = `${item.body} · ${relativeTime(item.at)}`;
+
+    text.append(name, sub);
+    li.append(badge, text);
+    li.addEventListener('click', () => openRoomById(item.roomId));
+    list.append(li);
+  }
+  body.append(list);
+}
+
+function renderFilesPanel(body) {
+  const list = document.createElement('ul');
+  list.className = 'list cards';
+  list.id = 'file-list';
+
+  if (!state.files.length) {
+    list.append(emptyRow('No files shared yet. Attach one from any conversation.'));
+  }
+
+  for (const file of state.files) {
+    const li = document.createElement('li');
+    li.className = 'card-row';
+
+    const badge = document.createElement('span');
+    badge.className = 'card-icon';
+    badge.textContent = /^image\//.test(file.mime) ? '🖼️' : '📎';
+
+    const text = document.createElement('span');
+    text.className = 'card-text';
+
+    const name = document.createElement('strong');
+    name.textContent = file.name;
+
+    const sub = document.createElement('span');
+    sub.className = 'muted';
+    sub.textContent = `${file.username} · ${file.roomName} · ${fileSize(file.size)} · ${relativeTime(file.at)}`;
+
+    text.append(name, sub);
+    li.append(badge, text);
+    li.addEventListener('click', () => openRoomById(file.roomId));
+    list.append(li);
+  }
+  body.append(list);
+}
+
+async function openRoomById(roomId) {
+  const dm = state.dms.find((d) => d.id === roomId);
+  if (dm) {
+    openRoom({ id: dm.id, kind: 'dm', name: dm.username, otherId: dm.otherId });
+    return;
+  }
+  const room = state.rooms.find((r) => r.id === roomId);
+  if (room) openRoom({ id: room.id, kind: 'room', name: room.name });
+}
+
+async function openDmWith(peerId, peerName) {
+  try {
+    const data = await api('/api/dm', { method: 'POST', body: JSON.stringify({ username: peerName }) });
+    if (!state.dms.some((d) => d.id === data.room.id)) {
+      state.dms.unshift({
+        id: data.room.id, username: data.room.username, otherId: data.room.otherId,
+        lastMessage: null, otherLastRead: 0
+      });
+    }
+    if (state.socket) state.socket.emit('dm:open');
+    renderSidebar();
+    openRoom({ id: data.room.id, kind: 'dm', name: data.room.username, otherId: data.room.otherId });
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+function renderOnline() {
+  const list = $('online-list');
+  if (list) {
+    list.innerHTML = '';
+    for (const person of state.online) {
+      const li = document.createElement('li');
+      li.style.cursor = 'default';
+
+      const dot = document.createElement('span');
+      dot.className = 'dot-online';
+
+      const label = document.createElement('span');
+      label.className = 'label';
+      label.textContent = person.username + (state.me && person.id === state.me.id ? ' (you)' : '');
+
+      li.append(dot, label);
+      list.append(li);
+    }
+  }
+  const count = $('online-count');
+  if (count) count.textContent = `${state.online.length} online`;
+}
+
+function toggleDmPicker() {
+  const picker = $('user-picker');
+  if (!picker) return;
+  if (!picker.hidden) {
+    picker.hidden = true;
+    return;
+  }
+  api('/api/users')
+    .then((data) => {
+      state.users = data.users;
+      renderUserPicker();
+    })
+    .catch(() => renderUserPicker());
 }
 
 function renderUserPicker() {
-  els.userPicker.innerHTML = '';
+  const picker = $('user-picker');
+  if (!picker) return;
+  picker.innerHTML = '';
+
   const others = state.users.filter((u) => !state.me || u.id !== state.me.id);
-  if (others.length === 0) {
-    const li = document.createElement('li');
-    li.textContent = 'No other users yet';
-    li.style.cursor = 'default';
-    els.userPicker.append(li);
-  }
+  if (others.length === 0) picker.append(emptyRow('No other users yet'));
+
   for (const user of others) {
     const li = document.createElement('li');
     li.textContent = '@' + user.username + (user.banned ? ' (suspended)' : '');
-    li.addEventListener('click', async () => {
-      try {
-        const data = await api('/api/dm', { method: 'POST', body: JSON.stringify({ username: user.username }) });
-        els.userPicker.hidden = true;
-        if (state.socket) state.socket.emit('dm:open');
-        if (!state.dms.some((d) => d.id === data.room.id)) {
-          state.dms.unshift({
-            id: data.room.id, username: data.room.username,
-            otherId: data.room.otherId, lastMessage: null, otherLastRead: 0
-          });
-        }
-        renderSidebar();
-        openRoom({ id: data.room.id, kind: 'dm', name: data.room.username, otherId: data.room.otherId });
-      } catch (err) {
-        alert(err.message);
-      }
+    li.addEventListener('click', () => {
+      picker.hidden = true;
+      openDmWith(user.id, user.username);
     });
-    els.userPicker.append(li);
+    picker.append(li);
   }
-  els.userPicker.hidden = false;
+  picker.hidden = false;
+}
+
+async function promptNewRoom() {
+  const name = prompt('New channel name (lowercase, no spaces):');
+  if (!name) return;
+  try {
+    const data = await api('/api/rooms', { method: 'POST', body: JSON.stringify({ name }) });
+    if (!state.rooms.some((r) => r.id === data.room.id)) state.rooms.push(data.room);
+    state.rooms.sort((a, b) => a.name.localeCompare(b.name));
+    renderSidebar();
+    openRoom({ id: data.room.id, kind: 'room', name: data.room.name });
+  } catch (err) {
+    alert(err.message);
+  }
 }
 
 /* ------------------------------------------------------------------ *
@@ -1233,33 +1531,6 @@ function clearTyping(userId) {
 /* ------------------------------------------------------------------ *
  * sidebar controls
  * ------------------------------------------------------------------ */
-$('new-room').addEventListener('click', async () => {
-  const name = prompt('New channel name (lowercase, no spaces):');
-  if (!name) return;
-  try {
-    const data = await api('/api/rooms', { method: 'POST', body: JSON.stringify({ name }) });
-    if (!state.rooms.some((r) => r.id === data.room.id)) state.rooms.push(data.room);
-    state.rooms.sort((a, b) => a.name.localeCompare(b.name));
-    renderSidebar();
-    openRoom({ id: data.room.id, kind: 'room', name: data.room.name });
-  } catch (err) {
-    alert(err.message);
-  }
-});
-
-$('new-dm').addEventListener('click', async () => {
-  if (!els.userPicker.hidden) {
-    els.userPicker.hidden = true;
-    return;
-  }
-  // Fetch fresh, so people who signed up after this page loaded show up here.
-  try {
-    const data = await api('/api/users');
-    state.users = data.users;
-  } catch { /* keep the list we already have */ }
-  renderUserPicker();
-});
-
 $('logout').addEventListener('click', async () => {
   try { await api('/api/logout', { method: 'POST' }); } catch { /* ignore */ }
   if (state.socket) state.socket.disconnect();
@@ -1271,6 +1542,87 @@ $('logout').addEventListener('click', async () => {
 });
 
 els.lightbox.addEventListener('click', () => { els.lightbox.hidden = true; });
+
+/* ------------------------------------------------------------------ *
+ * theme
+ * ------------------------------------------------------------------ */
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  localStorage.setItem('chat-theme', theme);
+  if (els.themeMenu) {
+    els.themeMenu.textContent = theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme';
+  }
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', theme === 'light' ? '#f5f6f8' : '#12141a');
+}
+
+function toggleTheme() {
+  applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
+}
+
+els.themeToggle.addEventListener('click', toggleTheme);
+els.themeMenu.addEventListener('click', toggleTheme);
+
+/* ------------------------------------------------------------------ *
+ * rail sections
+ * ------------------------------------------------------------------ */
+document.querySelectorAll('.rail-btn[data-section]').forEach((btn) => {
+  btn.addEventListener('click', () => setSection(btn.dataset.section));
+});
+
+async function setSection(section) {
+  state.section = section;
+  document.querySelectorAll('.rail-btn[data-section]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.section === section);
+  });
+
+  if (section === 'calls') await loadCalls();
+  if (section === 'activity') await loadActivity();
+  if (section === 'files') await loadFiles();
+
+  renderSidebar();
+  closeSidebar();
+}
+
+async function loadCalls() {
+  try {
+    const data = await api('/api/calls');
+    state.calls = data.calls;
+  } catch { state.calls = []; }
+}
+
+async function loadActivity() {
+  try {
+    const data = await api('/api/activity');
+    state.activity = data.items;
+    const count = state.activity.length;
+    if (els.badgeActivity) {
+      els.badgeActivity.hidden = count === 0;
+      els.badgeActivity.textContent = count > 9 ? '9+' : String(count);
+    }
+  } catch { /* not signed in yet */ }
+}
+
+async function loadFiles() {
+  try {
+    const data = await api('/api/files');
+    state.files = data.files;
+  } catch { state.files = []; }
+}
+
+/* ------------------------------------------------------------------ *
+ * profile menu
+ * ------------------------------------------------------------------ */
+els.profileBtn.addEventListener('click', (event) => {
+  event.stopPropagation();
+  els.profileMenu.hidden = !els.profileMenu.hidden;
+});
+
+document.addEventListener('click', (event) => {
+  if (!els.profileMenu.hidden && !els.profileMenu.contains(event.target) && event.target !== els.profileBtn) {
+    els.profileMenu.hidden = true;
+  }
+});
 
 /* ------------------------------------------------------------------ *
  * mobile drawer

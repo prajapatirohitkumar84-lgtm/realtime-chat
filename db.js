@@ -64,6 +64,21 @@ CREATE TABLE IF NOT EXISTS files (
   created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS calls (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  room_id     INTEGER,
+  caller_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  callee_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind        TEXT NOT NULL DEFAULT 'audio',    -- audio | video
+  status      TEXT NOT NULL DEFAULT 'ringing',  -- ringing | answered | missed | ended
+  started_at  TEXT NOT NULL DEFAULT (datetime('now')),
+  answered_at TEXT,
+  ended_at    TEXT,
+  duration    INTEGER NOT NULL DEFAULT 0        -- seconds
+);
+CREATE INDEX IF NOT EXISTS idx_calls_caller ON calls(caller_id, id);
+CREATE INDEX IF NOT EXISTS idx_calls_callee ON calls(callee_id, id);
+
 -- One row per person per conversation: the highest message id they have seen.
 CREATE TABLE IF NOT EXISTS room_reads (
   room_id      INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,

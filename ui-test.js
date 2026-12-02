@@ -260,6 +260,7 @@ async function run() {
   const bobHasAdmin = await bob.$eval('#admin-btn', (el) => el.hidden);
   check('normal users do not see the admin button', bobHasAdmin);
 
+  await alice.click('#profile-btn');
   await alice.click('#admin-btn');
   await alice.waitForSelector('#admin-modal:not([hidden]) .stat', { timeout: 6000 });
   const adminText = await alice.$eval('#admin-body', (el) => el.innerText);
@@ -267,6 +268,42 @@ async function run() {
   check('admin dashboard lists people', adminText.includes('bob'), adminText.slice(0, 120));
   await alice.screenshot({ path: `${SHOTS}/07-admin.png` });
   await alice.click('#admin-close');
+
+
+  console.log('\n-- icon rail sections --');
+  await alice.click('.rail-btn[data-section="calls"]');
+  await alice.waitForSelector('#call-list', { timeout: 6000 });
+  const callsText = await alice.$eval('#call-list', (el) => el.innerText);
+  check('Calls section lists the call history', /Call|Outgoing|Incoming/i.test(callsText), callsText.slice(0, 80));
+
+  await alice.click('.rail-btn[data-section="activity"]');
+  await alice.waitForSelector('#activity-list', { timeout: 6000 });
+  check('Activity section opens', (await alice.$eval('#panel-title', (el) => el.textContent)) === 'Activity');
+
+  await alice.click('.rail-btn[data-section="files"]');
+  await alice.waitForSelector('#file-list', { timeout: 6000 });
+  const filesText = await alice.$eval('#file-list', (el) => el.innerText);
+  check('Files section lists the shared file', filesText.includes('upload.png') || filesText.includes('pixel'),
+    filesText.slice(0, 100));
+
+  await alice.click('.rail-btn[data-section="teams"]');
+  await alice.waitForSelector('#room-list', { timeout: 6000 });
+  check('Channels section opens', (await alice.$eval('#panel-title', (el) => el.textContent)) === 'Channels');
+
+  console.log('\n-- light / dark theme --');
+  const beforeTheme = await alice.evaluate(() => document.documentElement.dataset.theme);
+  await alice.click('#theme-toggle');
+  await new Promise((r) => setTimeout(r, 400));
+  const afterTheme = await alice.evaluate(() => document.documentElement.dataset.theme);
+  check('theme toggle switches the theme', beforeTheme !== afterTheme, `${beforeTheme} -> ${afterTheme}`);
+  const lightBg = await alice.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  check('light theme actually repaints the page', afterTheme !== 'light' || lightBg === 'rgb(245, 246, 248)', lightBg);
+  await alice.screenshot({ path: `${SHOTS}/08-light-theme.png` });
+
+  await alice.click('#theme-toggle');
+  await new Promise((r) => setTimeout(r, 300));
+  await alice.click('.rail-btn[data-section="chat"]');
+  await alice.waitForSelector('#room-list', { timeout: 6000 });
 
   console.log('\n-- mobile layout --');
   const phone = await ctxB.newPage();

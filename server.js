@@ -22,7 +22,7 @@ const { Server } = require('socket.io');
 const { db, UPLOAD_DIR } = require('./db');
 
 const PORT = Number(process.env.PORT) || 3000;
-const BUILD = 'v2.1 · 2026-12-01';
+const BUILD = 'v3.0 · 2026-12-02';
 const SESSION_COOKIE = 'chat_sid';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_BODY = 2000;
@@ -98,6 +98,43 @@ const q = {
   insertFile: db.prepare('INSERT INTO files (room_id, user_id, name, stored_name, mime, size) VALUES (?, ?, ?, ?, ?, ?)'),
   fileById: db.prepare('SELECT * FROM files WHERE id = ?'),
   countFiles: db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM files'),
+
+  insertCall: db.prepare('INSERT INTO calls (room_id, caller_id, callee_id, kind) VALUES (?, ?, ?, ?)'),
+  ringingCall: db.prepare(
+    "SELECT * FROM calls WHERE caller_id = ? AND callee_id = ? AND status = 'ringing' ORDER BY id DESC LIMIT 1"
+  ),
+  activeCall: db.prepare(
+    "SELECT * FROM calls WHERE ((caller_id = ? AND callee_id = ?) OR (caller_id = ? AND callee_id = ?)) " +
+    "AND status IN ('ringing', 'answered') ORDER BY id DESC LIMIT 1"
+  ),
+  answerCall: db.prepare("UPDATE calls SET status = 'answered', answered_at = datetime('now') WHERE id = ?"),
+  finishCall: db.prepare(
+    "UPDATE calls SET status = ?, ended_at = datetime('now'), " +
+    "duration = MAX(0, CAST((julianday('now') - julianday(COALESCE(answered_at, started_at))) * 86400 AS INTEGER)) " +
+    'WHERE id = ?'
+  ),
+  callHistory: db.prepare(
+    'SELECT c.*, cu.username AS caller_name, ce.username AS callee_name FROM calls c ' +
+    'JOIN users cu ON cu.id = c.caller_id JOIN users ce ON ce.id = c.callee_id ' +
+    'WHERE c.caller_id = ? OR c.callee_id = ? ORDER BY c.id DESC LIMIT 50'
+  ),
+  missedCalls: db.prepare(
+    "SELECT c.*, cu.username AS caller_name FROM calls c JOIN users cu ON cu.id = c.caller_id " +
+    "WHERE c.callee_id = ? AND c.status = 'missed' ORDER BY c.id DESC LIMIT 20"
+  ),
+  unreadDms: db.prepare(
+    'SELECT m.id, m.room_id, m.body, m.kind, m.created_at, u.username ' +
+    'FROM messages m JOIN users u ON u.id = m.user_id JOIN rooms r ON r.id = m.room_id ' +
+    "WHERE r.kind = 'dm' AND (r.dm_key LIKE ? OR r.dm_key LIKE ?) AND m.user_id != ? " +
+    'AND m.id > COALESCE((SELECT last_read_id FROM room_reads rr WHERE rr.room_id = m.room_id AND rr.user_id = ?), 0) ' +
+    'ORDER BY m.id DESC LIMIT 30'
+  ),
+  sharedFiles: db.prepare(
+    'SELECT f.*, r.name AS room_name, r.kind AS room_kind, r.dm_key, u.username ' +
+    'FROM files f JOIN rooms r ON r.id = f.room_id JOIN users u ON u.id = f.user_id ' +
+    "WHERE r.kind = 'room' OR r.dm_key LIKE ? OR r.dm_key LIKE ? " +
+    'ORDER BY f.id DESC LIMIT 100'
+  ),
 
   getRead: db.prepare('SELECT last_read_id FROM room_reads WHERE room_id = ? AND user_id = ?'),
   upsertRead: db.prepare(
@@ -599,6 +636,75 @@ app.delete('/api/messages/:id', requireAuth, (req, res) => {
 });
 
 /* ------------------------------------------------------------------ *
+ * call history, activity, files
+ * ------------------------------------------------------------------ */
+app.get('/api/calls', requireAuth, (req, res) => {
+  const rows = q.callHistory.all(req.user.id, req.user.id);
+  res.json({
+    calls: rows.map((c) => {
+      const outgoing = c.caller_id === req.user.id;
+      return {
+        id: c.id,
+        kind: c.kind,
+        status: c.status,
+        direction: outgoing ? 'outgoing' : 'incoming',
+        peerId: outgoing ? c.callee_id : c.caller_id,
+        peerName: outgoing ? c.callee_name : c.caller_name,
+        startedAt: c.started_at,
+        duration: c.duration
+      };
+    })
+  });
+});
+
+app.get('/api/activity', requireAuth, (req, res) => {
+  const id = req.user.id;
+  const items = [];
+
+  for (const m of q.unreadDms.all(`${id}:%`, `%:${id}`, id, id)) {
+    items.push({
+      type: 'message',
+      id: m.id,
+      roomId: m.room_id,
+      title: m.username,
+      body: m.kind === 'text' ? m.body : m.kind === 'image' ? 'Sent a photo' : 'Sent a file',
+      at: m.created_at
+    });
+  }
+
+  for (const c of q.missedCalls.all(id)) {
+    items.push({
+      type: 'call',
+      id: c.id,
+      roomId: c.room_id,
+      title: c.caller_name,
+      body: `Missed ${c.kind} call`,
+      at: c.started_at
+    });
+  }
+
+  items.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  res.json({ items: items.slice(0, 40) });
+});
+
+app.get('/api/files', requireAuth, (req, res) => {
+  const id = req.user.id;
+  const rows = q.sharedFiles.all(`${id}:%`, `%:${id}`);
+  res.json({
+    files: rows.map((f) => ({
+      id: f.id,
+      name: f.name,
+      mime: f.mime,
+      size: f.size,
+      username: f.username,
+      roomId: f.room_id,
+      roomName: f.room_kind === 'dm' ? 'Direct message' : '#' + f.room_name,
+      at: f.created_at
+    }))
+  });
+});
+
+/* ------------------------------------------------------------------ *
  * socket.io
  * ------------------------------------------------------------------ */
 const server = http.createServer(app);
@@ -692,10 +798,31 @@ io.on('connection', (socket) => {
     const to = Number(payload?.to);
     if (!Number.isInteger(to) || to === user.id) return;
     if (!q.userById.get(to)) return;
+    const type = String(payload?.type || '').slice(0, 20);
+
+    // Record the call so it shows up in call history and the activity feed.
+    try {
+      if (type === 'offer') {
+        const sdp = payload?.data?.sdp ? String(payload.data.sdp) : '';
+        const kind = sdp.includes('m=video') ? 'video' : 'audio';
+        const key = [user.id, to].sort((a, b) => a - b).join(':');
+        const room = q.dmByKey.get(key);
+        q.insertCall.run(room ? room.id : null, user.id, to, kind);
+      } else if (type === 'answer') {
+        const row = q.ringingCall.get(to, user.id);
+        if (row) q.answerCall.run(row.id);
+      } else if (type === 'end' || type === 'busy' || type === 'decline') {
+        const row = q.activeCall.get(user.id, to, to, user.id);
+        if (row) q.finishCall.run(row.status === 'answered' ? 'ended' : 'missed', row.id);
+      }
+    } catch (err) {
+      console.error('call logging failed:', err.message);
+    }
+
     io.to(`user:${to}`).emit('call:signal', {
       from: user.id,
       username: user.username,
-      type: String(payload?.type || '').slice(0, 20),
+      type,
       data: payload?.data ?? null
     });
   });

@@ -334,6 +334,59 @@ async function run() {
   sockA2.emit('call:signal', { to: aliceId, type: 'offer', data: {} });
   check('a call signal to yourself is ignored', (await toSelf) === false);
 
+
+  console.log('\n-- call history --');
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const audioSdp = 'v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n';
+
+  sockA2.emit('call:signal', { to: bobId, type: 'offer', data: { type: 'offer', sdp: audioSdp } });
+  await sleep(250);
+  sockB.emit('call:signal', { to: aliceId, type: 'answer', data: { type: 'answer', sdp: audioSdp } });
+  await sleep(250);
+  sockA2.emit('call:signal', { to: bobId, type: 'end', data: null });
+  await sleep(250);
+
+  const calls = await get('/api/calls', login.cookie);
+  check('call history records the call', calls.json.calls.length >= 1, JSON.stringify(calls.json.calls).slice(0, 120));
+  check('the caller sees it as outgoing', calls.json.calls[0].direction === 'outgoing');
+  check('call kind is read from the SDP', calls.json.calls[0].kind === 'audio', calls.json.calls[0].kind);
+
+  const bobCalls = await get('/api/calls', bob.cookie);
+  check('the other person sees it as incoming', bobCalls.json.calls[0].direction === 'incoming');
+  check('an answered call is marked ended', calls.json.calls[0].status === 'ended', calls.json.calls[0].status);
+
+  // A call that is never answered counts as missed for the person receiving it.
+  sockA2.emit('call:signal', { to: bobId, type: 'offer', data: { type: 'offer', sdp: audioSdp } });
+  await sleep(250);
+  sockA2.emit('call:signal', { to: bobId, type: 'end', data: null });
+  await sleep(250);
+
+  const bobCalls2 = await get('/api/calls', bob.cookie);
+  check('an unanswered call is marked missed', bobCalls2.json.calls[0].status === 'missed', bobCalls2.json.calls[0].status);
+
+  console.log('\n-- activity feed --');
+  const act = await get('/api/activity', login.cookie);
+  check('activity feed returns a list', Array.isArray(act.json.items));
+
+  const bobAct = await get('/api/activity', bob.cookie);
+  check('missed calls appear in the activity feed',
+    bobAct.json.items.some((i) => i.type === 'call' && i.body.includes('Missed')), JSON.stringify(bobAct.json.items).slice(0, 160));
+
+  console.log('\n-- shared files --');
+  const dmUpload = await uploadFile(`/api/rooms/${dmId}/upload`, login.cookie, png, 'secret.png', 'image/png');
+  check('upload into a DM works', dmUpload.status === 201);
+
+  const myFiles = await get('/api/files', login.cookie);
+  check('files panel lists the DM upload', myFiles.json.files.some((f) => f.name === 'secret.png'));
+  check('files panel includes the channel upload', myFiles.json.files.some((f) => f.name === 'pixel.png'));
+
+  const bobFiles = await get('/api/files', bob.cookie);
+  check('the DM partner can see that file', bobFiles.json.files.some((f) => f.name === 'secret.png'));
+
+  const carolCookie = carolBack.cookie || carol.cookie;
+  const carolFiles = await get('/api/files', carolCookie);
+  check('a DM file never appears for an outsider', !carolFiles.json.files.some((f) => f.name === 'secret.png'));
+
   console.log('\n-- persistence across restart --');
   sockA2.disconnect(); sockB.disconnect(); sockB2.disconnect(); carolSock.disconnect();
   await stopServer(server);
