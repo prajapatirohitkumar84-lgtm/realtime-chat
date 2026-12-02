@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#12141a" />
 <title>Chat</title>
-<link rel="stylesheet" href="/styles.css?v=8" />
+<link rel="stylesheet" href="/styles.css?v=11" />
 </head>
 <body>
 
@@ -170,28 +170,24 @@
   </div>
 </div>
 
-<!-- ---------------------------------------------------------- call (floating) -->
-<div class="call-float" id="call-modal" hidden>
-  <div class="call-float-head" id="call-drag">
-    <span class="call-dot"></span>
-    <strong id="call-title">Call</strong>
-    <span class="muted small" id="call-status">Connecting…</span>
-    <button class="icon-btn" id="call-min" title="Minimise" aria-label="Minimise">–</button>
-  </div>
-
-  <div class="call-tiles" id="call-tiles"></div>
-
-  <div class="call-invite" id="call-invite" hidden>
-    <p class="muted small">Invite someone to this call</p>
-    <ul class="list" id="invite-list"></ul>
-  </div>
-
-  <div class="call-controls">
-    <button class="btn" id="call-mute">Mute</button>
-    <button class="btn" id="call-cam">Camera off</button>
-    <button class="btn" id="call-share">Share screen</button>
-    <button class="btn" id="call-add">Add member</button>
-    <button class="btn danger" id="call-end">End call</button>
+<!-- ---------------------------------------------------------- call -->
+<div class="modal" id="call-modal" hidden>
+  <div class="modal-card call-card">
+    <div class="modal-head">
+      <h2 id="call-title">Call</h2>
+      <span class="muted" id="call-status">Connecting…</span>
+    </div>
+    <div class="videos">
+      <video id="remote-video" autoplay playsinline></video>
+      <div class="remote-hint" id="remote-hint">Camera off</div>
+      <video id="local-video" autoplay playsinline muted></video>
+    </div>
+    <div class="call-controls">
+      <button class="btn" id="call-mute">Mute</button>
+      <button class="btn" id="call-cam">Camera off</button>
+      <button class="btn" id="call-share">Share screen</button>
+      <button class="btn danger" id="call-end">End call</button>
+    </div>
   </div>
 </div>
 
@@ -201,6 +197,6 @@
 </div>
 
 <script src="/socket.io/socket.io.js"></script>
-<script src="/app.js?v=8"></script>
+<script src="/app.js?v=11"></script>
 </body>
 </html>

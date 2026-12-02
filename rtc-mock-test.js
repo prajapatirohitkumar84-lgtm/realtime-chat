@@ -137,36 +137,33 @@ async function run() {
   check('exactly one peer connection per side (no duplicate race)',
     onePeerEach[0] === 1 && onePeerEach[1] === 1, JSON.stringify(onePeerEach));
 
-  for (const [name, page, other] of [['alice', alice, 'bob'], ['bob', bob, 'alice']]) {
-    const diag = await page.$eval('#call-diag', (el) => el.textContent);
-    const peerBars = diag.match(new RegExp(other + ' ([▮▯]+)'));
-    const filled = peerBars ? (peerBars[1].match(/▮/g) || []).length : 0;
-    check(`${name} sees live audio level for ${other}`, filled > 0, diag);
-
-    const sink = await page.evaluate(() => {
-      const a = document.querySelector('#call-sinks audio');
-      return a ? { muted: a.muted, tracks: a.srcObject ? a.srcObject.getAudioTracks().length : 0, paused: a.paused } : null;
+  for (const [name, page] of [['alice', alice], ['bob', bob]]) {
+    const remote = await page.evaluate(() => {
+      const v = document.getElementById('remote-video');
+      if (!v || !v.srcObject) return null;
+      return {
+        muted: v.muted,
+        audio: v.srcObject.getAudioTracks().length,
+        live: v.srcObject.getAudioTracks().every((t) => t.readyState === 'live')
+      };
     });
-    check(`${name} attaches the remote audio to an unmuted sink`,
-      !!sink && sink.muted === false && sink.tracks > 0, JSON.stringify(sink));
+    check(`${name} receives the other person's audio on the remote video`,
+      !!remote && remote.audio > 0 && remote.muted === false, JSON.stringify(remote));
+
+    const local = await page.evaluate(() => {
+      const v = document.getElementById('local-video');
+      if (!v || !v.srcObject) return null;
+      const t = v.srcObject.getAudioTracks()[0];
+      return t ? { enabled: t.enabled, state: t.readyState } : null;
+    });
+    check(`${name} has a live local microphone track`,
+      !!local && local.enabled && local.state === 'live', JSON.stringify(local));
   }
-
-  const mic = await alice.$eval('#call-diag', (el) => el.textContent);
-  check('microphone meter is live too', /Mic [▮]/.test(mic), mic);
-
-  const micTrack = await alice.evaluate(() => {
-    const v = document.querySelector('#call-tiles video[data-local="true"]');
-    if (!v || !v.srcObject) return null;
-    const t = v.srcObject.getAudioTracks()[0];
-    return t ? { enabled: t.enabled, state: t.readyState } : null;
-  });
-  check('local microphone track is live and enabled',
-    !!micTrack && micTrack.enabled && micTrack.state === 'live', JSON.stringify(micTrack));
 
   console.log('\n-- ending --');
   await alice.click('#call-end');
   await new Promise((r) => setTimeout(r, 400));
-  check('panel closes and sinks are cleared', await alice.$eval('#call-modal', (el) => el.hidden));
+  check('panel closes when the call ends', await alice.$eval('#call-modal', (el) => el.hidden));
 
   await browser.close();
   server.kill('SIGTERM');

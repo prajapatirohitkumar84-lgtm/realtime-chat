@@ -204,6 +204,10 @@ const SECTIONS = {
 };
 
 // WhatsApp-style member line under a channel name.
+function isOnline(userId) {
+  return state.online.some((p) => p.id === Number(userId));
+}
+
 function memberLine(room) {
   const members = (room && room.members) || [];
   if (!members.length) return 'No members yet';
@@ -1116,38 +1120,17 @@ function notify(msg) {
 }
 
 /* ------------------------------------------------------------------ *
- * voice / video calls — mesh WebRTC, floating window, invites
+ * voice / video calls (WebRTC, server only relays signalling)
  * ------------------------------------------------------------------ */
 const RTC_CONFIG = {
   iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
 };
-
-function isOnline(userId) {
-  return state.online.some((p) => p.id === Number(userId));
-}
-
-function nameOf(userId) {
-  const person = state.online.find((p) => p.id === Number(userId));
-  if (person) return person.username;
-  const dm = state.dms.find((d) => d.otherId === Number(userId));
-  if (dm) return dm.username;
-  const user = state.users.find((u) => u.id === Number(userId));
-  return user ? user.username : 'Someone';
-}
-
-function newCallId() {
-  return 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-}
 
 function currentPeerId() {
   if (!state.active || state.active.kind !== 'dm') return null;
   if (state.active.otherId) return state.active.otherId;
   const dm = state.dms.find((d) => d.id === state.active.id);
   return dm ? dm.otherId : null;
-}
-
-function setCallStatus(text) {
-  if (els.callStatus) els.callStatus.textContent = text;
 }
 
 async function getMedia(video) {
@@ -1157,717 +1140,354 @@ async function getMedia(video) {
   });
 }
 
-function signalTo(to, type, data) {
-  if (!state.socket || !state.call) return;
-  state.socket.emit('call:signal', { to, type, data, callId: state.call.id });
-}
-
-/* --- tiles ---------------------------------------------------------- */
-function tileFor(peerId, name, stream, isLocal) {
-  let tile = els.callTiles.querySelector(`[data-peer="${peerId}"]`);
-  if (!tile) {
-    tile = document.createElement('div');
-    tile.className = 'call-tile';
-    tile.dataset.peer = String(peerId);
-
-    const video = document.createElement('video');
-    video.autoplay = true;
-    video.playsInline = true;
-    video.dataset.local = isLocal ? 'true' : 'false';
-    video.dataset.peer = String(peerId);
-    if (isLocal) video.muted = true;
-
-    const label = document.createElement('span');
-    label.className = 'tile-name';
-
-    tile.append(video, label);
-    els.callTiles.append(tile);
-  }
-
-  const video = tile.querySelector('video');
-  if (!isLocal) {
-    video.muted = false;
-    video.volume = 1;
-  }
-  if (video.srcObject !== stream) {
-    video.srcObject = stream || null;
-    video.play().catch(() => showSoundHint());
-  }
-
-  const label = tile.querySelector('.tile-name');
-  const hasVideo = !!(stream && stream.getVideoTracks().length);
-  label.textContent = (name || 'Someone') + (isLocal ? ' (you)' : '');
-
-  const off = tile.querySelector('.tile-off');
-  if (hasVideo) {
-    if (off) off.remove();
-  } else if (!off) {
-    const hint = document.createElement('span');
-    hint.className = 'tile-off';
-    hint.textContent = 'Camera off';
-    tile.append(hint);
-  }
-
-  return tile;
-}
-
-// Some browsers refuse to play an unmuted <video> until it is tapped, and a
-// hidden tile can be paused. A plain <audio> element per peer carries the sound
-// regardless, which is what actually makes the call audible.
-function ensureAudioSink(peerId, stream) {
-  if (!els.callSinks) return;
-  let sink = els.callSinks.querySelector(`[data-peer="${peerId}"]`);
-  if (!sink) {
-    sink = document.createElement('audio');
-    sink.autoplay = true;
-    sink.dataset.peer = String(peerId);
-    els.callSinks.append(sink);
-  }
-  sink.muted = false;
-  sink.volume = 1;
-  if (sink.srcObject !== stream) {
-    sink.srcObject = stream;
-    sink.play().catch(() => showSoundHint());
-  }
-}
-
-let audioCtx = null;
-function analyserFor(stream) {
-  if (!stream || !stream.getAudioTracks().length) return null;
-  try {
-    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    const source = audioCtx.createMediaStreamSource(stream);
-    const analyser = audioCtx.createAnalyser();
-    analyser.fftSize = 512;
-    source.connect(analyser);
-    return analyser;
-  } catch {
-    return null;
-  }
-}
-
-function levelOf(analyser) {
-  if (!analyser) return 0;
-  const data = new Uint8Array(analyser.frequencyBinCount);
-  analyser.getByteTimeDomainData(data);
-  let peak = 0;
-  for (const v of data) peak = Math.max(peak, Math.abs(v - 128));
-  return peak;
-}
-
-function bars(level) {
-  const filled = Math.min(5, Math.round((level / 40) * 5));
-  return '▮'.repeat(filled) + '▯'.repeat(5 - filled);
-}
-
-function startMeters() {
-  stopMeters();
-  state.meterTimer = setInterval(() => {
-    const call = state.call;
-    if (!call || !els.callDiag) return;
-
-    if (!call.micAnalyser && call.stream) call.micAnalyser = analyserFor(call.stream);
-
-    const mine = levelOf(call.micAnalyser);
-    const parts = [`Mic ${bars(mine)}`];
-
-    for (const peer of call.peers.values()) {
-      if (!peer.analyser) peer.analyser = analyserFor(peer.stream);
-      const lvl = levelOf(peer.analyser);
-      parts.push(`${peer.name} ${bars(lvl)}`);
-      // Sound is arriving but the element is paused: resume it.
-      if (lvl > 6) {
-        const sink = els.callSinks && els.callSinks.querySelector(`[data-peer="${peer.id}"]`);
-        if (sink && sink.paused) sink.play().catch(() => {});
-      }
-    }
-
-    const states = [...call.peers.values()].map((p) => p.pc.connectionState).join(', ');
-    els.callDiag.textContent = parts.join(' · ') + (states ? ` · ${states}` : '');
-  }, 500);
-}
-
-function stopMeters() {
-  if (state.meterTimer) clearInterval(state.meterTimer);
-  state.meterTimer = null;
-}
-
-function showSoundHint() {
-  if (els.callSound) els.callSound.hidden = false;
-}
-
-function clearSoundHint() {
-  if (els.callSound) els.callSound.hidden = true;
-}
-
-function renderTiles() {
-  const call = state.call;
-  if (!call || !els.callTiles) return;
-
-  const live = new Set();
-  tileFor('me', (state.me && state.me.username) || 'You', call.stream, true);
-  live.add('me');
-
-  for (const peer of call.peers.values()) {
-    tileFor(peer.id, peer.name, peer.stream, false);
-    live.add(String(peer.id));
-  }
-
-  for (const tile of [...els.callTiles.children]) {
-    if (!live.has(tile.dataset.peer)) tile.remove();
-  }
-
-  const count = els.callTiles.children.length;
-  for (const tile of els.callTiles.children) {
-    tile.classList.toggle('solo', count === 1);
-  }
-}
-
-/* --- panel ---------------------------------------------------------- */
-function showCallPanel(title) {
-  els.callTitle.textContent = title;
-  els.callModal.hidden = false;
-  els.callModal.classList.remove('minimised');
-  renderTiles();
-}
-
-function hideCallPanel() {
-  els.callModal.hidden = true;
-  if (els.callInvite) els.callInvite.hidden = true;
-  els.callTiles.innerHTML = '';
-}
-
-/* --- peers ---------------------------------------------------------- */
-function peerConnection(peerId, name) {
-  const call = state.call;
+function newPeer(peerId, video) {
   const pc = new RTCPeerConnection(RTC_CONFIG);
-  const peer = { id: peerId, name, pc, stream: new MediaStream(), connected: false, queue: [] };
-  call.peers.set(peerId, peer);
-
-  pc.onicecandidate = (event) => {
-    if (event.candidate) signalTo(peerId, 'ice', event.candidate);
+  const call = {
+    pc, peerId, video, stream: null, incoming: null,
+    muted: false, camOff: !video, connected: false,
+    started: false, sharing: false, cameraTrack: null
   };
+  state.call = call;
 
-  pc.ontrack = (event) => {
-    const incoming = event.streams && event.streams[0]
-      ? event.streams[0]
-      : new MediaStream([event.track]);
-
-    for (const track of incoming.getTracks()) {
-      if (!peer.stream.getTracks().includes(track)) peer.stream.addTrack(track);
-    }
-
-    peer.connected = true;
-    ensureAudioSink(peerId, peer.stream);
-    renderTiles();
-    if (pc.connectionState === 'connected') setCallStatus('Connected');
-  };
-
+  // Fires when a track is added to an open call (camera turned on, screen
+  // shared). The first offer is sent by startCall, so skip that one.
   pc.onnegotiationneeded = async () => {
-    if (!peer.started || state.call !== call) return;
+    if (!call.started || state.call !== call) return;
     try {
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
-      signalTo(peerId, 'offer', offer);
+      state.socket.emit('call:signal', { to: peerId, type: 'offer', data: offer, renegotiate: true });
     } catch { /* ignore */ }
   };
 
-  pc.onconnectionstatechange = () => {
-    const state = pc.connectionState;
-    if (state === 'connected') {
-      call.mediaLive = true;
-      clearTimeout(call.watchdog);
-      setCallStatus('Connected');
-      for (const p of call.peers.values()) ensureAudioSink(p.id, p.stream);
-      resumeAudio();
-    } else if (state === 'failed') {
-      setCallStatus('Could not connect — network is blocking the audio');
-    } else if (state === 'disconnected') {
-      setCallStatus('Reconnecting…');
+  // Without a TURN server some networks never connect. Say so instead of
+  // leaving the user staring at a black screen.
+  call.watchdog = setTimeout(() => {
+    if (state.call === call && !call.connected) {
+      setCallStatus('Could not connect — both people should be on the same network.');
+    }
+  }, 15000);
+
+  pc.onicecandidate = (event) => {
+    if (event.candidate) {
+      state.socket.emit('call:signal', { to: peerId, type: 'ice', data: event.candidate });
     }
   };
 
-  if (call.stream) {
-    for (const track of call.stream.getTracks()) pc.addTrack(track, call.stream);
-  }
+  pc.ontrack = (event) => {
+    els.remoteVideo.srcObject = event.streams[0];
+    call.connected = true;
+    clearTimeout(call.watchdog);
+    setCallStatus('Connected');
+    updateRemoteHint();
+    resumeVideos();
+  };
 
-  // If no media arrives in time, say so instead of showing a green "Connected".
-  if (!call.watchdog) {
-    call.watchdog = setTimeout(() => {
-      if (!state.call || state.call !== call) return;
-      if (call.mediaLive) return;
-      setCallStatus('No audio — this network is blocking the call. Try the same WiFi, or add a TURN server.');
-    }, 15000);
-  }
+  pc.onconnectionstatechange = () => {
+    if (['failed', 'disconnected', 'closed'].includes(pc.connectionState)) {
+      setCallStatus(pc.connectionState === 'failed' ? 'Connection failed' : 'Call ended');
+      if (pc.connectionState === 'failed') setTimeout(endCall, 1500);
+    }
+  };
 
-  return peer;
+  return call;
 }
 
-function closePeer(peerId) {
-  const call = state.call;
-  if (!call) return;
-  const peer = call.peers.get(peerId);
-  if (peer) {
-    try { peer.pc.close(); } catch { /* ignore */ }
-    call.peers.delete(peerId);
-  }
-  const tile = els.callTiles.querySelector(`[data-peer="${peerId}"]`);
-  if (tile) tile.remove();
-  renderTiles();
+function setCallStatus(text) {
+  els.callStatus.textContent = text;
 }
 
-/* --- starting a call ------------------------------------------------ */
+// Video elements are hidden until the modal opens, and a play() attempted while
+// hidden is rejected. Retry once the element is actually on screen.
+function resumeVideos() {
+  requestAnimationFrame(() => {
+    els.localVideo.play().catch(() => {});
+    els.remoteVideo.play().catch(() => {});
+  });
+}
+
+function showCallModal(title) {
+  els.callTitle.textContent = title;
+  els.callModal.hidden = false;
+  updateRemoteHint();
+  resumeVideos();
+}
+
+// "Camera off" placeholder over the remote video while no video is arriving.
+function updateRemoteHint() {
+  const stream = els.remoteVideo.srcObject;
+  const hasVideo = !!(stream && stream.getVideoTracks().length);
+  els.remoteHint.hidden = hasVideo;
+  els.remoteHint.textContent = hasVideo ? '' : 'Camera off';
+}
+
 async function startCall(video) {
+  const peerId = currentPeerId();
+  if (!peerId) {
+    alert('Calls work inside a direct message only.');
+    return;
+  }
   if (state.call) {
     alert('You are already in a call.');
     return;
   }
-  const peerId = currentPeerId();
-  if (!peerId) {
-    alert('Start a call from a direct message.');
-    return;
-  }
-
-  const kind = video ? 'video' : 'audio';
-  state.call = {
-    id: newCallId(), kind, peers: new Map(), stream: null,
-    sharing: false, muted: false, camOff: !video
-  };
 
   try {
-    state.call.stream = await getMedia(video);
+    const call = newPeer(peerId, video);
+    call.stream = await getMedia(video);
+    els.localVideo.srcObject = call.stream;
+    els.localVideo.muted = true;
+    els.localVideo.play().catch(() => {});
+
+    for (const track of call.stream.getTracks()) call.pc.addTrack(track, call.stream);
+
+    const offer = await call.pc.createOffer();
+    await call.pc.setLocalDescription(offer);
+    call.started = true;
+    state.socket.emit('call:signal', { to: peerId, type: 'offer', data: offer });
+
+    showCallModal(video ? 'Video call' : 'Voice call');
+    setCallStatus('Ringing…');
+    els.callCam.textContent = video ? 'Camera off' : 'Camera on';
   } catch (err) {
-    state.call = null;
-    alert('Could not access camera or microphone: ' + err.message);
-    return;
+    cleanupCall();
+    alert('Could not access camera/microphone: ' + err.message);
   }
-
-  showCallPanel(video ? 'Video call' : 'Voice call');
-  startMeters();
-  setCallStatus('Ringing…');
-  els.callCam.textContent = video ? 'Camera off' : 'Camera on';
-
-  state.socket.emit('call:start', { callId: state.call.id, kind, peers: [peerId] });
-
-  const peer = peerConnection(peerId, nameOf(peerId));
-  const offer = await peer.pc.createOffer();
-  await peer.pc.setLocalDescription(offer);
-  peer.started = true;
-  signalTo(peerId, 'offer', offer);
 }
 
-/* --- incoming ------------------------------------------------------- */
-let pendingInvite = null;
-
-function showIncoming(invite) {
-  pendingInvite = invite;
-  els.callTiles.innerHTML = '';
-  els.callModal.hidden = false;
-  els.callModal.classList.remove('minimised');
-  els.callTitle.textContent = invite.invited ? 'Group call invite' : 'Incoming call';
-  setCallStatus(`${invite.username} is calling…`);
-
-  const controls = document.querySelector('.call-controls');
-  controls.innerHTML = '';
-
-  const accept = document.createElement('button');
-  accept.className = 'btn primary';
-  accept.textContent = 'Accept';
-  accept.addEventListener('click', () => {
-    controls.innerHTML = DEFAULT_CONTROLS;
-    bindControls();
-    acceptIncoming(invite);
-  });
-
-  const decline = document.createElement('button');
-  decline.className = 'btn danger';
-  decline.textContent = 'Decline';
-  decline.addEventListener('click', () => {
-    if (invite.callId) {
-      state.socket.emit('call:signal', { to: invite.from, type: 'decline', data: null, callId: invite.callId });
-      state.socket.emit('call:leave', { callId: invite.callId });
-    }
-    pendingInvite = null;
-    hideCallPanel();
-  });
-
-  controls.append(accept, decline);
-}
-
-async function acceptIncoming(invite) {
-  const kind = invite.video ? 'video' : 'audio';
-  state.call = {
-    id: invite.callId || newCallId(), kind, peers: new Map(), stream: null,
-    sharing: false, muted: false, camOff: !invite.video
-  };
-
+async function acceptCall(incoming) {
+  const call = newPeer(incoming.from, incoming.video);
+  call.incoming = incoming;
   try {
-    state.call.stream = await getMedia(invite.video);
-  } catch (err) {
-    state.call = null;
-    hideCallPanel();
-    alert('Could not access camera or microphone: ' + err.message);
-    return;
-  }
-
-  showCallPanel(invite.video ? 'Video call' : 'Voice call');
-  startMeters();
-  setCallStatus('Connecting…');
-  els.callCam.textContent = invite.video ? 'Camera off' : 'Camera on';
-
-  state.socket.emit('call:join', { callId: state.call.id });
-
-  if (invite.data) {
-    const peer = peerConnection(invite.from, invite.username);
-    await peer.pc.setRemoteDescription(new RTCSessionDescription(invite.data));
-    const answer = await peer.pc.createAnswer();
-    await peer.pc.setLocalDescription(answer);
-    peer.started = true;
-    signalTo(invite.from, 'answer', answer);
-    for (const candidate of peer.queue) {
-      try { await peer.pc.addIceCandidate(candidate); } catch { /* ignore */ }
+    call.stream = await getMedia(incoming.video);
+    els.localVideo.srcObject = call.stream;
+    els.localVideo.muted = true;
+    for (const track of call.stream.getTracks()) {
+      call.pc.addTrack(track, call.stream);
+      if (track.kind === 'video') call.cameraTrack = track;
     }
-    peer.queue = [];
+
+    await call.pc.setRemoteDescription(new RTCSessionDescription(incoming.data));
+    const answer = await call.pc.createAnswer();
+    await call.pc.setLocalDescription(answer);
+    call.started = true;
+    state.socket.emit('call:signal', { to: incoming.from, type: 'answer', data: answer });
+
+    for (const candidate of state.pendingIce) {
+      try { await call.pc.addIceCandidate(candidate); } catch { /* ignore */ }
+    }
+    state.pendingIce = [];
+
+    showCallModal(incoming.video ? 'Video call' : 'Voice call');
+    setCallStatus('Connecting…');
+    els.callCam.textContent = incoming.video ? 'Camera off' : 'Camera on';
+  } catch (err) {
+    state.socket.emit('call:signal', { to: incoming.from, type: 'end', data: null });
+    cleanupCall();
+    alert('Could not join the call: ' + err.message);
   }
-  pendingInvite = null;
-  renderTiles();
 }
 
-/* --- signalling ----------------------------------------------------- */
-function hasVideo(data) {
-  return !!(data && data.sdp && String(data.sdp).includes('m=video'));
+function cleanupCall() {
+  if (state.call) {
+    clearTimeout(state.call.watchdog);
+    if (state.call.stream) state.call.stream.getTracks().forEach((t) => t.stop());
+    try { state.call.pc.close(); } catch { /* ignore */ }
+  }
+  state.call = null;
+  state.pendingIce = [];
+  els.localVideo.srcObject = null;
+  els.remoteVideo.srcObject = null;
+  els.callModal.hidden = true;
+}
+
+function endCall(notifyPeer = true) {
+  if (state.call && notifyPeer) {
+    state.socket.emit('call:signal', { to: state.call.peerId, type: 'end', data: null });
+  }
+  cleanupCall();
 }
 
 async function handleSignal(signal) {
-  const call = state.call;
-
   if (signal.type === 'offer') {
-    if (call && (!signal.callId || signal.callId === call.id)) {
-      const existing = call.peers.get(signal.from);
-
-      // A peer we are already connected to sent a new offer: they turned the
-      // camera on or started sharing. Answer it instead of ignoring it.
-      if (existing) {
-        try {
-          await existing.pc.setRemoteDescription(new RTCSessionDescription(signal.data));
-          const reAnswer = await existing.pc.createAnswer();
-          await existing.pc.setLocalDescription(reAnswer);
-          signalTo(signal.from, 'answer', reAnswer);
-          for (const candidate of existing.queue) {
-            try { await existing.pc.addIceCandidate(candidate); } catch { /* ignore */ }
-          }
-          existing.queue = [];
-          renderTiles();
-        } catch { /* ignore */ }
-        return;
-      }
-
-      const peer = peerConnection(signal.from, signal.username);
-      await peer.pc.setRemoteDescription(new RTCSessionDescription(signal.data));
-      const answer = await peer.pc.createAnswer();
-      await peer.pc.setLocalDescription(answer);
-      peer.started = true;
-      signalTo(signal.from, 'answer', answer);
-      for (const candidate of peer.queue) {
-        try { await peer.pc.addIceCandidate(candidate); } catch { /* ignore */ }
-      }
-      peer.queue = [];
-      renderTiles();
+    // A second offer from the same person mid-call means they turned the
+    // camera on or started sharing a screen: renegotiate, do not re-ring.
+    if (state.call && state.call.peerId === signal.from && state.call.started) {
+      try {
+        await state.call.pc.setRemoteDescription(new RTCSessionDescription(signal.data));
+        const answer = await state.call.pc.createAnswer();
+        await state.call.pc.setLocalDescription(answer);
+        state.socket.emit('call:signal', { to: signal.from, type: 'answer', data: answer });
+      } catch { /* ignore */ }
       return;
     }
 
-    if (call) {
-      signalTo(signal.from, 'busy', null);
+    if (state.call) {
+      state.socket.emit('call:signal', { to: signal.from, type: 'busy', data: null });
       return;
     }
-
-    showIncoming({
-      from: signal.from,
-      username: signal.username,
-      callId: signal.callId || newCallId(),
-      data: signal.data,
-      video: hasVideo(signal.data),
-      invited: false
-    });
+    const incoming = { from: signal.from, username: signal.username, data: signal.data, video: !!(signal.data && signal.data.sdp && signal.data.sdp.includes('m=video')) };
+    showIncoming(incoming);
     return;
   }
 
   if (signal.type === 'answer') {
-    const peer = call && call.peers.get(signal.from);
-    if (!peer) return;
+    if (!state.call) return;
     try {
-      await peer.pc.setRemoteDescription(new RTCSessionDescription(signal.data));
-      peer.started = true;
-
-      // Candidates that arrived before the answer were parked; they are the
-      // only way the two browsers find each other, so send them through now.
-      for (const candidate of peer.queue) {
-        try { await peer.pc.addIceCandidate(candidate); } catch { /* ignore */ }
-      }
-      peer.queue = [];
-      setCallStatus('Connecting…');
+      await state.call.pc.setRemoteDescription(new RTCSessionDescription(signal.data));
+      setCallStatus('Connected');
     } catch { setCallStatus('Could not connect'); }
     return;
   }
 
   if (signal.type === 'ice') {
-    const peer = call && call.peers.get(signal.from);
-    if (!peer) return;
-    if (!peer.pc.remoteDescription) {
-      peer.queue.push(signal.data);
+    if (!state.call) return;
+    if (!state.call.pc.remoteDescription) {
+      state.pendingIce.push(signal.data);
       return;
     }
-    try { await peer.pc.addIceCandidate(signal.data); } catch { /* ignore */ }
+    try { await state.call.pc.addIceCandidate(signal.data); } catch { /* ignore */ }
     return;
   }
 
   if (signal.type === 'busy') {
-    alert('That person is already on a call.');
-    leaveCall(false);
+    alert('The other person is already on a call.');
+    cleanupCall();
     return;
   }
 
-  if (signal.type === 'end' || signal.type === 'decline') {
-    if (!call) return;
-    closePeer(signal.from);
-    if (call.peers.size === 0) leaveCall(false);
+  if (signal.type === 'end') {
+    setCallStatus('Call ended');
+    cleanupCall();
   }
 }
 
-/* --- controls ------------------------------------------------------- */
+function showIncoming(incoming) {
+  state.pendingIncoming = incoming;
+  showCallModal('Incoming call');
+  setCallStatus(`${incoming.username} is calling…`);
+
+  const controls = document.querySelector('.call-controls');
+  controls.innerHTML = '';
+  const accept = document.createElement('button');
+  accept.className = 'btn primary';
+  accept.textContent = 'Accept';
+  accept.addEventListener('click', () => {
+    controls.innerHTML = defaultControls();
+    bindControls();
+    acceptCall(state.pendingIncoming);
+  });
+  const decline = document.createElement('button');
+  decline.className = 'btn danger';
+  decline.textContent = 'Decline';
+  decline.addEventListener('click', () => {
+    state.socket.emit('call:signal', { to: incoming.from, type: 'end', data: null });
+    state.pendingIncoming = null;
+    els.callModal.hidden = true;
+  });
+  controls.append(accept, decline);
+}
+
 const DEFAULT_CONTROLS = `
   <button class="btn" id="call-mute">Mute</button>
   <button class="btn" id="call-cam">Camera off</button>
   <button class="btn" id="call-share">Share screen</button>
-  <button class="btn" id="call-add">Add member</button>
   <button class="btn danger" id="call-end">End call</button>`;
-
-function bindControls() {
-  els.callMute = $('call-mute');
-  els.callCam = $('call-cam');
-  els.callShare = $('call-share');
-  els.callAdd = $('call-add');
-  els.callEnd = $('call-end');
-
-  els.callEnd.addEventListener('click', () => leaveCall(true));
-  els.callAdd.addEventListener('click', () => toggleInviteList());
-
-  els.callMute.addEventListener('click', () => {
-    const call = state.call;
-    if (!call || !call.stream) return;
-    const track = call.stream.getAudioTracks()[0];
-    if (!track) return;
-    track.enabled = !track.enabled;
-    call.muted = !track.enabled;
-    els.callMute.textContent = track.enabled ? 'Mute' : 'Unmute';
-  });
-
-  els.callCam.addEventListener('click', async () => {
-    const call = state.call;
-    if (!call || !call.stream) return;
-
-    const existing = call.stream.getVideoTracks()[0];
-    if (existing) {
-      existing.enabled = !existing.enabled;
-      call.camOff = !existing.enabled;
-      els.callCam.textContent = existing.enabled ? 'Camera off' : 'Camera on';
-      return;
-    }
-
-    // Voice call: add a camera to every connection.
-    try {
-      const extra = await navigator.mediaDevices.getUserMedia({ video: true });
-      const track = extra.getVideoTracks()[0];
-      call.stream.addTrack(track);
-      call.cameraTrack = track;
-      for (const peer of call.peers.values()) peer.pc.addTrack(track, call.stream);
-      els.callCam.textContent = 'Camera off';
-      setCallStatus('Turning camera on…');
-      renderTiles();
-    } catch {
-      alert('Camera not available.');
-    }
-  });
-
-  els.callShare.addEventListener('click', () => toggleScreenShare());
-}
-
-async function toggleInviteList() {
-  const call = state.call;
-  if (!call) return;
-
-  if (!els.callInvite.hidden) {
-    els.callInvite.hidden = true;
-    return;
-  }
-
-  els.callInvite.hidden = false;
-  els.inviteList.innerHTML = '';
-
-  let users = state.users;
-  try {
-    const data = await api('/api/users');
-    state.users = data.users;
-    users = data.users;
-  } catch { /* use what we have */ }
-
-  const inCall = new Set([...(state.me ? [state.me.id] : []), ...call.peers.keys()].map(Number));
-  const candidates = users.filter((u) => !inCall.has(Number(u.id)) && !u.banned);
-
-  if (!candidates.length) {
-    const li = document.createElement('li');
-    li.className = 'muted';
-    li.style.cursor = 'default';
-    li.textContent = 'Nobody else to invite';
-    els.inviteList.append(li);
-    return;
-  }
-
-  for (const user of candidates) {
-    const li = document.createElement('li');
-    const dot = document.createElement('span');
-    dot.className = 'presence-dot' + (isOnline(user.id) ? ' online' : '');
-    const name = document.createElement('span');
-    name.className = 'label';
-    name.textContent = user.username + (isOnline(user.id) ? ' · online' : ' · offline');
-
-    li.append(dot, name);
-    li.addEventListener('click', () => {
-      state.socket.emit('call:invite', { callId: state.call.id, to: user.id });
-      els.callInvite.hidden = true;
-      setCallStatus(`Invited ${user.username}…`);
-    });
-    els.inviteList.append(li);
-  }
-}
+function defaultControls() { return DEFAULT_CONTROLS; }
 
 async function toggleScreenShare() {
   const call = state.call;
   if (!call) return;
 
   if (call.sharing) {
-    const sender = firstVideoSender(call);
-    if (sender) {
-      try { await sender.replaceTrack(call.cameraTrack || null); } catch { /* ignore */ }
-    }
-    if (call.shareStream) {
-      call.shareStream.getTracks().forEach((t) => t.stop());
-      call.shareStream = null;
-    }
-    call.sharing = false;
-    els.callShare.textContent = 'Share screen';
-    setCallStatus('Connected');
+    await stopScreenShare();
     return;
   }
 
   let display;
   try {
     display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
-  } catch { return; }
+  } catch {
+    return;   // the user cancelled the picker
+  }
 
   const track = display.getVideoTracks()[0];
   if (!track) return;
 
   call.shareStream = display;
-  let replaced = false;
-  for (const peer of call.peers.values()) {
-    const sender = peer.pc.getSenders().find((s) => s.track && s.track.kind === 'video');
-    if (sender) {
-      await sender.replaceTrack(track);
-      replaced = true;
-    } else {
-      peer.pc.addTrack(track, display);   // triggers renegotiation for that peer
-    }
+  const sender = call.pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+
+  if (sender) {
+    await sender.replaceTrack(track);          // no renegotiation needed
+  } else {
+    call.pc.addTrack(track, display);          // triggers onnegotiationneeded
   }
 
   call.sharing = true;
-  track.onended = () => toggleScreenShare();
-  els.callShare.textContent = 'Stop sharing';
-  setCallStatus(replaced ? 'Sharing your screen' : 'Sharing your screen…');
+  track.onended = () => stopScreenShare();
+  if (els.callShare) els.callShare.textContent = 'Stop sharing';
+  setCallStatus('Sharing your screen');
 }
 
-function firstVideoSender(call) {
-  for (const peer of call.peers.values()) {
-    const sender = peer.pc.getSenders().find((s) => s.track && s.track.kind === 'video');
-    if (sender) return sender;
-  }
-  return null;
-}
-
-function leaveCall(notify) {
+async function stopScreenShare() {
   const call = state.call;
-  if (!call) return;
+  if (!call || !call.sharing) return;
 
-  if (notify !== false && state.socket) {
-    state.socket.emit('call:leave', { callId: call.id });
-    for (const peerId of call.peers.keys()) signalTo(peerId, 'end', null);
+  const sender = call.pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+  if (sender) {
+    try { await sender.replaceTrack(call.cameraTrack || null); } catch { /* ignore */ }
   }
-
-  clearTimeout(call.watchdog);
-  for (const peerId of [...call.peers.keys()]) closePeer(peerId);
-  if (call.stream) call.stream.getTracks().forEach((t) => t.stop());
-  if (call.shareStream) call.shareStream.getTracks().forEach((t) => t.stop());
-
-  state.call = null;
-  pendingInvite = null;
-  if (els.callSinks) els.callSinks.innerHTML = '';
-  stopMeters();
-  clearSoundHint();
-  hideCallPanel();
+  if (call.shareStream) {
+    call.shareStream.getTracks().forEach((t) => t.stop());
+    call.shareStream = null;
+  }
+  call.sharing = false;
+  if (els.callShare) els.callShare.textContent = 'Share screen';
+  setCallStatus('Connected');
 }
 
-/* --- dragging the floating window ----------------------------------- */
-(function makeDraggable() {
-  const handle = $('call-drag');
-  const panel = $('call-modal');
-  if (!handle || !panel) return;
+function bindControls() {
+  els.callMute = $('call-mute');
+  els.callCam = $('call-cam');
+  els.callShare = $('call-share');
+  els.callEnd = $('call-end');
 
-  let startX = 0, startY = 0, originLeft = 0, originTop = 0, dragging = false;
+  els.callShare.addEventListener('click', () => toggleScreenShare());
 
-  handle.addEventListener('pointerdown', (event) => {
-    if (event.target.closest('button')) return;
-    const rect = panel.getBoundingClientRect();
-    panel.style.left = rect.left + 'px';
-    panel.style.top = rect.top + 'px';
-    panel.style.right = 'auto';
-    panel.style.bottom = 'auto';
-    startX = event.clientX;
-    startY = event.clientY;
-    originLeft = rect.left;
-    originTop = rect.top;
-    dragging = true;
-    handle.setPointerCapture(event.pointerId);
+  els.callEnd.addEventListener('click', () => endCall());
+  els.callMute.addEventListener('click', () => {
+    if (!state.call || !state.call.stream) return;
+    const track = state.call.stream.getAudioTracks()[0];
+    if (!track) return;
+    track.enabled = !track.enabled;
+    state.call.muted = !track.enabled;
+    els.callMute.textContent = track.enabled ? 'Mute' : 'Unmute';
   });
-
-  handle.addEventListener('pointermove', (event) => {
-    if (!dragging) return;
-    const left = Math.min(Math.max(0, originLeft + event.clientX - startX), window.innerWidth - 120);
-    const top = Math.min(Math.max(0, originTop + event.clientY - startY), window.innerHeight - 60);
-    panel.style.left = left + 'px';
-    panel.style.top = top + 'px';
+  els.callCam.addEventListener('click', () => {
+    if (!state.call || !state.call.stream) return;
+    const track = state.call.stream.getVideoTracks()[0];
+    if (track) {
+      track.enabled = !track.enabled;
+      state.call.camOff = !track.enabled;
+      els.callCam.textContent = track.enabled ? 'Camera off' : 'Camera on';
+      return;
+    }
+    // No camera in the call yet — add one.
+    // Voice call: turn the camera on mid-call. Adding the track makes the
+    // browser fire onnegotiationneeded, which sends a fresh offer.
+    navigator.mediaDevices.getUserMedia({ video: true }).then((stream) => {
+      const videoTrack = stream.getVideoTracks()[0];
+      if (!state.call) return;
+      state.call.stream.addTrack(videoTrack);
+      state.call.cameraTrack = videoTrack;
+      state.call.pc.addTrack(videoTrack, state.call.stream);
+      els.localVideo.srcObject = state.call.stream;
+      els.localVideo.play().catch(() => {});
+      els.callCam.textContent = 'Camera off';
+      setCallStatus('Turning camera on…');
+    }).catch(() => alert('Camera not available.'));
   });
-
-  handle.addEventListener('pointerup', () => { dragging = false; });
-})();
-
-function resumeAudio() {
-  let blocked = false;
-  for (const el of [...els.callTiles.querySelectorAll('video'), ...els.callSinks.querySelectorAll('audio')]) {
-    el.muted = el.dataset.peer === 'me' ? true : false;
-    const attempt = el.play();
-    if (attempt && attempt.catch) attempt.catch(() => { blocked = true; });
-  }
-  if (!blocked) clearSoundHint();
 }
-
-els.callSound.addEventListener('click', () => {
-  resumeAudio();
-  clearSoundHint();
-});
-
-$('call-min').addEventListener('click', () => {
-  els.callModal.classList.toggle('minimised');
-});
 
 bindControls();
 els.callAudio.addEventListener('click', () => startCall(false));
@@ -1936,46 +1556,6 @@ function connectSocket() {
   });
 
   socket.on('call:signal', (signal) => { handleSignal(signal); });
-
-  socket.on('call:invite', (invite) => {
-    if (state.call) return;   // already busy
-    showIncoming({
-      from: invite.from,
-      username: invite.username,
-      callId: invite.callId,
-      data: null,
-      video: invite.kind === 'video',
-      invited: true
-    });
-  });
-
-  socket.on('call:peers', async ({ callId, peers }) => {
-    const call = state.call;
-    if (!call || call.id !== callId) return;
-
-    for (const person of peers) {
-      if (call.peers.has(person.id)) continue;
-      const peer = peerConnection(person.id, person.username);
-      const offer = await peer.pc.createOffer();
-      await peer.pc.setLocalDescription(offer);
-      peer.started = true;
-      signalTo(person.id, 'offer', offer);
-    }
-    renderTiles();
-  });
-
-  socket.on('call:peer-joined', ({ callId, username }) => {
-    const call = state.call;
-    if (!call || call.id !== callId) return;
-    setCallStatus(`${username} joined`);
-  });
-
-  socket.on('call:peer-left', ({ callId, userId }) => {
-    const call = state.call;
-    if (!call || call.id !== callId) return;
-    closePeer(userId);
-    if (call.peers.size === 0) leaveCall(false);
-  });
 
   socket.on('account:banned', () => {
     alert('Your account has been suspended by an admin.');
