@@ -238,6 +238,12 @@ async function run() {
     return !!(v && v.srcObject && v.srcObject.getTracks().length);
   });
   check('call connects and remote video streams', remoteLive);
+
+  const sinkOk = await bob.evaluate(() => {
+    const a = document.querySelector('#call-sinks audio');
+    return !!(a && a.srcObject && a.srcObject.getAudioTracks().length > 0 && !a.muted);
+  });
+  check('remote audio is attached to an unmuted sink', sinkOk);
   check('the call opens as a floating window', await bob.$eval('#call-modal', (el) => getComputedStyle(el).position === 'fixed'));
 
   await alice.click('#call-add');

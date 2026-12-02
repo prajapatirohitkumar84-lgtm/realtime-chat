@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#12141a" />
 <title>Chat</title>
-<link rel="stylesheet" href="/styles.css?v=8" />
+<link rel="stylesheet" href="/styles.css?v=9" />
 </head>
 <body>
 
@@ -179,7 +179,9 @@
     <button class="icon-btn" id="call-min" title="Minimise" aria-label="Minimise">–</button>
   </div>
 
+  <button class="call-sound" id="call-sound" hidden>Tap to enable sound</button>
   <div class="call-tiles" id="call-tiles"></div>
+  <div id="call-sinks" hidden></div>
 
   <div class="call-invite" id="call-invite" hidden>
     <p class="muted small">Invite someone to this call</p>
@@ -201,6 +203,6 @@
 </div>
 
 <script src="/socket.io/socket.io.js"></script>
-<script src="/app.js?v=8"></script>
+<script src="/app.js?v=9"></script>
 </body>
 </html>

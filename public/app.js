@@ -43,6 +43,7 @@ const els = {
   callAudio: $('call-audio'), callVideo: $('call-video'),
   callModal: $('call-modal'), callTitle: $('call-title'), callStatus: $('call-status'),
   callTiles: $('call-tiles'), callInvite: $('call-invite'), inviteList: $('invite-list'),
+  callSound: $('call-sound'), callSinks: $('call-sinks'),
   callMute: $('call-mute'), callCam: $('call-cam'), callEnd: $('call-end'),
   localVideo: $('local-video'), remoteVideo: $('remote-video'), remoteHint: $('remote-hint'),
   callShare: $('call-share'),
@@ -1184,9 +1185,13 @@ function tileFor(peerId, name, stream, isLocal) {
   }
 
   const video = tile.querySelector('video');
+  if (!isLocal) {
+    video.muted = false;
+    video.volume = 1;
+  }
   if (video.srcObject !== stream) {
     video.srcObject = stream || null;
-    video.play().catch(() => {});
+    video.play().catch(() => showSoundHint());
   }
 
   const label = tile.querySelector('.tile-name');
@@ -1204,6 +1209,34 @@ function tileFor(peerId, name, stream, isLocal) {
   }
 
   return tile;
+}
+
+// Some browsers refuse to play an unmuted <video> until it is tapped, and a
+// hidden tile can be paused. A plain <audio> element per peer carries the sound
+// regardless, which is what actually makes the call audible.
+function ensureAudioSink(peerId, stream) {
+  if (!els.callSinks) return;
+  let sink = els.callSinks.querySelector(`[data-peer="${peerId}"]`);
+  if (!sink) {
+    sink = document.createElement('audio');
+    sink.autoplay = true;
+    sink.dataset.peer = String(peerId);
+    els.callSinks.append(sink);
+  }
+  sink.muted = false;
+  sink.volume = 1;
+  if (sink.srcObject !== stream) {
+    sink.srcObject = stream;
+    sink.play().catch(() => showSoundHint());
+  }
+}
+
+function showSoundHint() {
+  if (els.callSound) els.callSound.hidden = false;
+}
+
+function clearSoundHint() {
+  if (els.callSound) els.callSound.hidden = true;
 }
 
 function renderTiles() {
@@ -1255,12 +1288,18 @@ function peerConnection(peerId, name) {
   };
 
   pc.ontrack = (event) => {
-    for (const track of event.streams[0].getTracks()) {
+    const incoming = event.streams && event.streams[0]
+      ? event.streams[0]
+      : new MediaStream([event.track]);
+
+    for (const track of incoming.getTracks()) {
       if (!peer.stream.getTracks().includes(track)) peer.stream.addTrack(track);
     }
+
     peer.connected = true;
-    setCallStatus('Connected');
+    ensureAudioSink(peerId, peer.stream);
     renderTiles();
+    if (pc.connectionState === 'connected') setCallStatus('Connected');
   };
 
   pc.onnegotiationneeded = async () => {
@@ -1278,6 +1317,8 @@ function peerConnection(peerId, name) {
       call.mediaLive = true;
       clearTimeout(call.watchdog);
       setCallStatus('Connected');
+      for (const p of call.peers.values()) ensureAudioSink(p.id, p.stream);
+      resumeAudio();
     } else if (state === 'failed') {
       setCallStatus('Could not connect — network is blocking the audio');
     } else if (state === 'disconnected') {
@@ -1706,6 +1747,8 @@ function leaveCall(notify) {
 
   state.call = null;
   pendingInvite = null;
+  if (els.callSinks) els.callSinks.innerHTML = '';
+  clearSoundHint();
   hideCallPanel();
 }
 
@@ -1742,6 +1785,21 @@ function leaveCall(notify) {
 
   handle.addEventListener('pointerup', () => { dragging = false; });
 })();
+
+function resumeAudio() {
+  let blocked = false;
+  for (const el of [...els.callTiles.querySelectorAll('video'), ...els.callSinks.querySelectorAll('audio')]) {
+    el.muted = el.dataset.peer === 'me' ? true : false;
+    const attempt = el.play();
+    if (attempt && attempt.catch) attempt.catch(() => { blocked = true; });
+  }
+  if (!blocked) clearSoundHint();
+}
+
+els.callSound.addEventListener('click', () => {
+  resumeAudio();
+  clearSoundHint();
+});
 
 $('call-min').addEventListener('click', () => {
   els.callModal.classList.toggle('minimised');
