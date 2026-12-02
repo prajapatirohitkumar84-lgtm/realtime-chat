@@ -192,7 +192,11 @@ async function run() {
   const fileInput = await alice.$('#file-input');
   await fileInput.uploadFile(pngPath);
   await alice.waitForSelector('#messages img.msg-image', { timeout: 10000 });
-  const imgOk = await alice.$eval('#messages img.msg-image', (img) => img.complete && img.naturalWidth > 0);
+  // Wait for the bytes to arrive before judging, otherwise this races the network.
+  const imgOk = await alice.waitForFunction(() => {
+    const img = document.querySelector('#messages img.msg-image');
+    return !!(img && img.complete && img.naturalWidth > 0);
+  }, { timeout: 10000 }).then(() => true).catch(() => false);
   check('uploaded image renders in the chat', imgOk);
 
   await bob.waitForSelector('#messages img.msg-image', { timeout: 10000 });
