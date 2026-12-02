@@ -88,6 +88,11 @@ npm test        # 40 API + realtime checks against the real server
 npm run test:ui # drives the UI in Chrome: two users, DMs, mobile layout
 ```
 
+`npm run test:call` replaces the browser's WebRTC with a stub that hands back a
+real MediaStream, so the call wiring (ontrack, audio sink, level meter, single
+peer connection per side) is verified without any network media. This is how the
+audio path is tested on a machine where UDP is blocked.
+
 `npm run test:ui` needs Chrome installed and `PUPPETEER_EXECUTABLE_PATH` pointing
 at it (or a normal Chrome installation that puppeteer-core can find).
 

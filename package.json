@@ -8,7 +8,8 @@
     "start": "node server.js",
     "dev": "node --watch server.js",
     "test": "node test.js",
-    "test:ui": "node ui-test.js"
+    "test:ui": "node ui-test.js",
+    "test:call": "node rtc-mock-test.js"
   },
   "engines": {
     "node": ">=22"
