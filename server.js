@@ -22,7 +22,7 @@ const { Server } = require('socket.io');
 const { db, UPLOAD_DIR } = require('./db');
 
 const PORT = Number(process.env.PORT) || 3000;
-const BUILD = 'v3.0 · 2026-12-02';
+const BUILD = 'v3.1 · 2026-12-02';
 const SESSION_COOKIE = 'chat_sid';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_BODY = 2000;
@@ -55,6 +55,15 @@ const q = {
   purgeSessions: db.prepare("DELETE FROM sessions WHERE expires_at <= datetime('now')"),
 
   publicRooms: db.prepare("SELECT id, name FROM rooms WHERE kind = 'room' ORDER BY name"),
+  ensureMember: db.prepare('INSERT OR IGNORE INTO room_members (room_id, user_id) VALUES (?, ?)'),
+  roomMembers: db.prepare(
+    'SELECT u.id, u.username FROM room_members rm JOIN users u ON u.id = rm.user_id ' +
+    'WHERE rm.room_id = ? ORDER BY rm.joined_at, u.username'
+  ),
+  allRoomMembers: db.prepare(
+    'SELECT rm.room_id, u.username FROM room_members rm JOIN users u ON u.id = rm.user_id ' +
+    "JOIN rooms r ON r.id = rm.room_id WHERE r.kind = 'room' ORDER BY rm.joined_at, u.username"
+  ),
   roomById: db.prepare('SELECT * FROM rooms WHERE id = ?'),
   roomByName: db.prepare("SELECT * FROM rooms WHERE name = ? AND kind = 'room'"),
   insertRoom: db.prepare("INSERT INTO rooms (name, kind, created_by) VALUES (?, 'room', ?)"),
@@ -217,6 +226,20 @@ function canAccessRoom(room, userId) {
   return String(room.dm_key || '').split(':').map(Number).includes(Number(userId));
 }
 
+// Channels carry their member names so the list can show them like a group chat.
+function publicRoomsWithMembers() {
+  const byRoom = new Map();
+  for (const row of q.allRoomMembers.all()) {
+    if (!byRoom.has(row.room_id)) byRoom.set(row.room_id, []);
+    byRoom.get(row.room_id).push(row.username);
+  }
+  return q.publicRooms.all().map((room) => ({
+    id: room.id,
+    name: room.name,
+    members: byRoom.get(room.id) || []
+  }));
+}
+
 function cleanUsername(v) {
   return typeof v === 'string' ? v.trim() : '';
 }
@@ -316,7 +339,7 @@ app.get('/api/bootstrap', (req, res) => {
   res.json({
     user: { id: user.id, username: user.username, role: user.role },
     build: BUILD,
-    rooms: q.publicRooms.all(),
+    rooms: publicRoomsWithMembers(),
     dms: dmListFor(user.id),
     users: q.allUsers.all()
       .filter((u) => u.id !== user.id)
@@ -345,6 +368,11 @@ function dmListFor(userId) {
 app.get('/api/rooms/:id/messages', requireAuth, (req, res) => {
   const room = q.roomById.get(Number(req.params.id));
   if (!canAccessRoom(room, req.user.id)) return res.status(404).json({ error: 'Conversation not found.' });
+  if (room.kind === 'room') {
+    const join = q.ensureMember.run(room.id, req.user.id);
+    // A new member changes the member line everyone sees, so push the update.
+    if (join.changes) io.emit('rooms:changed', publicRoomsWithMembers());
+  }
   const rows = q.messagesForRoom.all(room.id).reverse();
 
   const reads = [];
@@ -354,7 +382,14 @@ app.get('/api/rooms/:id/messages', requireAuth, (req, res) => {
     reads.push({ userId: otherId, lastReadId: theirRead ? theirRead.last_read_id : 0 });
   }
 
-  res.json({ room: { id: room.id, name: room.name, kind: room.kind }, messages: rows, reads });
+  const members = room.kind === 'room'
+    ? q.roomMembers.all(room.id).map((m) => m.username)
+    : [];
+  res.json({
+    room: { id: room.id, name: room.name, kind: room.kind, members },
+    messages: rows,
+    reads
+  });
 });
 
 app.post('/api/rooms', requireAuth, (req, res) => {
@@ -365,8 +400,10 @@ app.post('/api/rooms', requireAuth, (req, res) => {
   if (q.roomByName.get(name)) return res.status(409).json({ error: 'That channel already exists.' });
 
   const info = q.insertRoom.run(name, req.user.id);
-  const room = { id: Number(info.lastInsertRowid), name };
-  io.emit('rooms:changed', q.publicRooms.all());
+  const roomId = Number(info.lastInsertRowid);
+  q.ensureMember.run(roomId, req.user.id);
+  const room = { id: roomId, name, members: [req.user.username] };
+  io.emit('rooms:changed', publicRoomsWithMembers());
   res.status(201).json({ room });
 });
 

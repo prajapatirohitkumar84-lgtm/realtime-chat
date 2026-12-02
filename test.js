@@ -182,6 +182,22 @@ async function run() {
     hist.json.messages[0].body === 'hello from bob');
   check('markup is stored verbatim, never executed', hist.json.messages[1].body === xss);
 
+
+  console.log('\n-- channel membership --');
+  const joined = await get(`/api/rooms/${roomId}/messages`, login.cookie);
+  check('opening a channel lists you as a member',
+    Array.isArray(joined.json.room.members) && joined.json.room.members.includes('alice'),
+    JSON.stringify(joined.json.room.members));
+
+  await get(`/api/rooms/${roomId}/messages`, bob.cookie);
+  const afterBob = await get(`/api/rooms/${roomId}/messages`, login.cookie);
+  check('someone else opening it joins as well',
+    afterBob.json.room.members.includes('bob'), JSON.stringify(afterBob.json.room.members));
+
+  const bootMembers = (await get('/api/bootstrap', login.cookie)).json.rooms.find((r) => r.id === roomId);
+  check('bootstrap carries the member list for the sidebar',
+    bootMembers.members.length >= 2, JSON.stringify(bootMembers));
+
   console.log('\n-- direct messages --');
   const dm = await post('/api/dm', { username: 'bob' }, login.cookie);
   check('opens DM with bob', dm.status === 200 && dm.json.room.username === 'bob');

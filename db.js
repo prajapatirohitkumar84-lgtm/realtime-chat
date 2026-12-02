@@ -79,6 +79,14 @@ CREATE TABLE IF NOT EXISTS calls (
 CREATE INDEX IF NOT EXISTS idx_calls_caller ON calls(caller_id, id);
 CREATE INDEX IF NOT EXISTS idx_calls_callee ON calls(callee_id, id);
 
+-- Who belongs to which channel. Opening a channel adds you; DMs are not tracked here.
+CREATE TABLE IF NOT EXISTS room_members (
+  room_id   INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  joined_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (room_id, user_id)
+);
+
 -- One row per person per conversation: the highest message id they have seen.
 CREATE TABLE IF NOT EXISTS room_reads (
   room_id      INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
@@ -133,5 +141,13 @@ const seed = db.prepare(
   "WHERE NOT EXISTS (SELECT 1 FROM rooms WHERE name = ? AND kind = 'room')"
 );
 for (const name of ['general', 'random', 'help']) seed.run(name, name);
+
+// Backfill: anyone who has posted in a channel counts as a member of it, so
+// channels that existed before this table was added are not shown as empty.
+db.prepare(
+  'INSERT OR IGNORE INTO room_members (room_id, user_id) ' +
+  'SELECT DISTINCT m.room_id, m.user_id FROM messages m JOIN rooms r ON r.id = m.room_id ' +
+  "WHERE r.kind = 'room'"
+).run();
 
 module.exports = { db, DB_PATH, DATA_DIR, UPLOAD_DIR };

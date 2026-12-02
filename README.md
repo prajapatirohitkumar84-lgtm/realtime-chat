@@ -17,6 +17,9 @@ One Node process, one SQLite file, no external services to sign up for.
 - **History** — every message is stored in SQLite and the last 100 load when you open a conversation.
 - **Safe rendering** — messages are inserted with `textContent`, so typed HTML or
   script tags show up as plain text and never run.
+- **Group-style channel list** — each channel shows who is in it ("You, bob,
+  carol"), like a group chat. Opening a channel joins you to it, and everyone
+  else's list updates immediately.
 - **Teams-style layout** — an icon rail on the left switches the list column
   between Chat, Calls, Activity, Channels and Files, with the conversation on the
   right. Unread activity shows as a badge on the rail.
@@ -182,5 +185,5 @@ is possible, but it is a separate project — not a switch to flip.
 
 ## Health check
 
-`GET /healthz` returns `{"ok":true,"build":"v3.0 · 2026-12-02"}`. The build stamp
+`GET /healthz` returns `{"ok":true,"build":"v3.1 · 2026-12-02"}`. The build stamp
 is also shown at the bottom of the sidebar, so you can tell which version is running.

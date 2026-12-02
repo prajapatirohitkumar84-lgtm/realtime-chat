@@ -189,6 +189,16 @@ const SECTIONS = {
   files: { title: 'Files' }
 };
 
+// WhatsApp-style member line under a channel name.
+function memberLine(room) {
+  const members = (room && room.members) || [];
+  if (!members.length) return 'No members yet';
+  const names = members.map((name) => (state.me && name === state.me.username ? 'You' : name));
+  const shown = names.slice(0, 4);
+  const rest = names.length - shown.length;
+  return shown.join(', ') + (rest > 0 ? `, +${rest}` : '');
+}
+
 function sectionTitle(text, action) {
   const row = document.createElement('div');
   row.className = 'nav-title';
@@ -228,15 +238,25 @@ function renderChatPanel(body) {
     li.dataset.id = room.id;
     if (state.active && state.active.kind === 'room' && state.active.id === room.id) li.classList.add('active');
 
+    li.classList.add('room-row');
+
     const tag = document.createElement('span');
-    tag.className = 'tag';
+    tag.className = 'room-avatar';
     tag.textContent = '#';
+
+    const text = document.createElement('span');
+    text.className = 'room-text';
 
     const label = document.createElement('span');
     label.className = 'label';
     label.textContent = room.name;
 
-    li.append(tag, label);
+    const sub = document.createElement('span');
+    sub.className = 'room-sub';
+    sub.textContent = memberLine(room);
+
+    text.append(label, sub);
+    li.append(tag, text);
     li.addEventListener('click', () => openRoom({ id: room.id, kind: 'room', name: room.name }));
     roomList.append(li);
   }
@@ -308,7 +328,7 @@ function renderTeamsPanel(body) {
 
     const sub = document.createElement('span');
     sub.className = 'muted';
-    sub.textContent = 'Open channel';
+    sub.textContent = memberLine(room);
 
     text.append(name, sub);
     li.append(badge, text);
@@ -554,7 +574,12 @@ async function openRoom(target) {
   state.active = target;
   state.otherLastRead = 0;
   els.chatName.textContent = target.kind === 'room' ? '#' + target.name : target.name;
-  els.chatSub.textContent = target.kind === 'room' ? 'Channel' : 'Direct message';
+  if (target.kind === 'room') {
+    const known = state.rooms.find((r) => r.id === target.id);
+    els.chatSub.textContent = known ? memberLine(known) : 'Channel';
+  } else {
+    els.chatSub.textContent = 'Direct message';
+  }
   els.input.disabled = false;
   els.send.disabled = false;
   els.input.placeholder = `Message ${target.kind === 'room' ? '#' + target.name : target.name}`;
@@ -572,6 +597,17 @@ async function openRoom(target) {
   try {
     const data = await api(`/api/rooms/${target.id}/messages`);
     if (data.reads && data.reads.length) state.otherLastRead = data.reads[0].lastReadId || 0;
+
+    // Opening a channel joins it, so refresh the member line.
+    if (data.room && data.room.kind === 'room' && data.room.members) {
+      const known = state.rooms.find((r) => r.id === data.room.id);
+      if (known) {
+        known.members = data.room.members;
+        els.chatSub.textContent = memberLine(known);
+        renderSidebar();
+      }
+    }
+
     renderMessages(data.messages);
     markRead();
   } catch (err) {

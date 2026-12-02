@@ -94,6 +94,12 @@ async function run() {
   check('alice lands in the app after signup', await alice.$eval('#app', (el) => !el.hidden));
   check('sidebar shows her username', (await alice.$eval('#me-name', (e) => e.textContent)) === 'alice');
   check('default channels are listed', (await alice.$eval('#room-list', (e) => e.innerText)).includes('general'));
+
+  await alice.waitForFunction(() => document.querySelector('#chat-sub').textContent.trim().length > 0, { timeout: 6000 });
+  const firstRow = await alice.$eval('#room-list li', (el) => el.innerText.replace(/\n/g, ' | '));
+  check('channel row shows member names like a group chat', /You/.test(firstRow), firstRow);
+  const headSub = await alice.$eval('#chat-sub', (el) => el.textContent);
+  check('open channel header shows the members', /You/.test(headSub), headSub);
   check('build stamp is visible', /^v\d/.test(await alice.$eval('#build', (e) => e.textContent)));
 
   await signUp(bob, 'bob', 'hunter2hunter2');
