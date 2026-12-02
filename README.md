@@ -126,6 +126,9 @@ systemd or pm2 so it restarts on reboot.
 | `PORT` | `3000` | Port to listen on. Most hosts set this for you. |
 | `DATABASE_PATH` | `./data/chat.db` | SQLite file. Point it at a mounted volume in production. |
 | `NODE_ENV` | — | Set to `production` on a live host. |
+| `TURN_URL` | — | Optional. TURN relay URL(s), comma separated, for calls across strict networks. |
+| `TURN_USERNAME` | — | Optional. TURN username. |
+| `TURN_CREDENTIAL` | — | Optional. TURN password. |
 | `ADMIN_USERNAME` | — | The username that is admin. Set this on a live host: without it, whoever registers first becomes admin — and on a host that resets its disk, that is a different person after every restart. |
 | `AI_API_KEY` | — | Optional. Enables AI smart replies (OpenAI-compatible API). |
 | `AI_API_URL` | `https://api.openai.com/v1/chat/completions` | Optional. Any OpenAI-compatible endpoint. |
@@ -152,15 +155,28 @@ Dockerfile         multi-stage build with a /data volume
 render.yaml        Render blueprint with a persistent disk
 ```
 
-## Calls need a STUN server, and a fallback plan
+## Calls: STUN by default, TURN when a network blocks them
 
-Calls use `stun:stun.l.google.com:19302` and no TURN server. That means:
+Calls use `stun:stun.l.google.com:19302` out of the box:
 
 - Two devices on the **same WiFi** connect reliably.
-- Two devices on **different networks** usually connect, but not always — a strict
-  NAT on either side blocks the media path.
-- If it cannot connect within 15 seconds the call window says so instead of
-  showing a black screen.
+- Two devices on **different networks** usually connect, but not always — mobile
+  data and office firewalls often block the direct path, so the call shows
+  "Connected" and stays silent.
+- If no audio arrives within 15 seconds the window says so plainly instead of
+  pretending the call is fine.
+
+A TURN relay fixes those networks, and you can add one without touching code —
+set these three variables on the host and the browser picks them up on load:
+
+| Variable | Example |
+| --- | --- |
+| `TURN_URL` | `turn:relay.example.com:3478,turns:relay.example.com:5349` |
+| `TURN_USERNAME` | `your-username` |
+| `TURN_CREDENTIAL` | `your-password` |
+
+Metered, Twilio and Cloudflare all offer a free TURN tier; coturn is the
+self-hosted option.
 
 Screen sharing uses the browser's own picker (`getDisplayMedia`), so it needs
 HTTPS or localhost — Render gives you HTTPS, so it works there.
@@ -198,5 +214,5 @@ is possible, but it is a separate project — not a switch to flip.
 
 ## Health check
 
-`GET /healthz` returns `{"ok":true,"build":"v4.0 · 2026-12-02"}`. The build stamp
+`GET /healthz` returns `{"ok":true,"build":"v4.1 · 2026-12-02"}`. The build stamp
 is also shown at the bottom of the sidebar, so you can tell which version is running.

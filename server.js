@@ -22,7 +22,7 @@ const { Server } = require('socket.io');
 const { db, UPLOAD_DIR, ADMIN_USERNAME } = require('./db');
 
 const PORT = Number(process.env.PORT) || 3000;
-const BUILD = 'v4.0 · 2026-12-02';
+const BUILD = 'v4.1 · 2026-12-02';
 const SESSION_COOKIE = 'chat_sid';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_BODY = 2000;
@@ -342,7 +342,7 @@ app.get('/api/me', (req, res) => {
 // load does not log a failed request in the browser console.
 app.get('/api/bootstrap', (req, res) => {
   const user = userFromRequest(req);
-  if (!user) return res.json({ user: null, build: BUILD });
+  if (!user) return res.json({ user: null, build: BUILD, rtc: { iceServers: iceServers() } });
   req.user = user;
   res.json({
     user: {
@@ -352,6 +352,7 @@ app.get('/api/bootstrap', (req, res) => {
       readReceipts: !!user.read_receipts
     },
     build: BUILD,
+    rtc: { iceServers: iceServers() },
     rooms: publicRoomsWithMembers(),
     dms: dmListFor(user.id),
     users: q.allUsers.all()
@@ -571,6 +572,23 @@ app.get('/api/search', requireAuth, (req, res) => {
 /* ------------------------------------------------------------------ *
  * smart replies
  * ------------------------------------------------------------------ */
+// Optional TURN relay. Without it, two networks that block direct peer traffic
+// (mobile data, office firewalls) cannot carry call audio.
+const TURN_URL = (process.env.TURN_URL || '').trim();
+const TURN_USERNAME = (process.env.TURN_USERNAME || '').trim();
+const TURN_CREDENTIAL = (process.env.TURN_CREDENTIAL || '').trim();
+
+function iceServers() {
+  const servers = [{ urls: 'stun:stun.l.google.com:19302' }];
+  if (TURN_URL) {
+    const entry = { urls: TURN_URL.split(',').map((u) => u.trim()).filter(Boolean) };
+    if (TURN_USERNAME) entry.username = TURN_USERNAME;
+    if (TURN_CREDENTIAL) entry.credential = TURN_CREDENTIAL;
+    servers.push(entry);
+  }
+  return servers;
+}
+
 const AI_URL = process.env.AI_API_URL || 'https://api.openai.com/v1/chat/completions';
 const AI_KEY = process.env.AI_API_KEY || '';
 const AI_MODEL = process.env.AI_MODEL || 'gpt-4o-mini';

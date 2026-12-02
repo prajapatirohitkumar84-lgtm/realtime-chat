@@ -134,6 +134,9 @@ async function run() {
 
   const boot = await get('/api/bootstrap', login.cookie);
   check('bootstrap seeds #general', boot.json.rooms.some((r) => r.name === 'general'));
+  check('bootstrap hands the browser its ICE servers',
+    Array.isArray(boot.json.rtc.iceServers) && boot.json.rtc.iceServers.length >= 1,
+    JSON.stringify(boot.json.rtc));
 
   console.log('\n-- rooms + realtime --');
   const room = await post('/api/rooms', { name: 'design' }, login.cookie);
@@ -466,7 +469,12 @@ async function run() {
   console.log('\n-- persistence across restart --');
   sockA2.disconnect(); sockB.disconnect(); sockB2.disconnect(); carolSock.disconnect();
   await stopServer(server);
-  server = await startServer({ ADMIN_USERNAME: 'carol' });
+  server = await startServer({
+    ADMIN_USERNAME: 'carol',
+    TURN_URL: 'turn:relay.test:3478',
+    TURN_USERNAME: 'relayuser',
+    TURN_CREDENTIAL: 'relaypass'
+  });
   const carolBoot = await post('/api/login', { username: 'carol', password: 'hunter2hunter2' });
   check('ADMIN_USERNAME decides who is admin on boot',
     carolBoot.json && carolBoot.json.user && carolBoot.json.user.role === 'admin',
@@ -476,6 +484,10 @@ async function run() {
     afterRestart.status === 200 && afterRestart.json.messages.length === 2);
 
   const bootRestart = await get('/api/bootstrap', login.cookie);
+  const turnEntry = (bootRestart.json.rtc.iceServers || []).find((srv) => String(srv.urls).includes('relay.test'));
+  check('a configured TURN relay reaches the browser',
+    !!turnEntry && turnEntry.username === 'relayuser' && turnEntry.credential === 'relaypass',
+    JSON.stringify(bootRestart.json.rtc));
   const names = bootRestart.json.rooms.map((r) => r.name);
   check('restart does not duplicate the starter channels',
     new Set(names).size === names.length, names.join(','));

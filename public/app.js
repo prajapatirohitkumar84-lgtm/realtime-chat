@@ -135,6 +135,9 @@ async function enterApp() {
   }
 
   state.me = data.user;
+  if (data.rtc && Array.isArray(data.rtc.iceServers) && data.rtc.iceServers.length) {
+    RTC_CONFIG.iceServers = data.rtc.iceServers;
+  }
   state.rooms = data.rooms;
   state.dms = data.dms;
   state.users = data.users;
@@ -1114,7 +1117,9 @@ function notify(msg) {
 /* ------------------------------------------------------------------ *
  * voice / video calls — mesh WebRTC, floating window, invites
  * ------------------------------------------------------------------ */
-const RTC_CONFIG = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+const RTC_CONFIG = {
+  iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+};
 
 function isOnline(userId) {
   return state.online.some((p) => p.id === Number(userId));
@@ -1268,11 +1273,29 @@ function peerConnection(peerId, name) {
   };
 
   pc.onconnectionstatechange = () => {
-    if (pc.connectionState === 'failed') setCallStatus('Connection failed');
+    const state = pc.connectionState;
+    if (state === 'connected') {
+      call.mediaLive = true;
+      clearTimeout(call.watchdog);
+      setCallStatus('Connected');
+    } else if (state === 'failed') {
+      setCallStatus('Could not connect — network is blocking the audio');
+    } else if (state === 'disconnected') {
+      setCallStatus('Reconnecting…');
+    }
   };
 
   if (call.stream) {
     for (const track of call.stream.getTracks()) pc.addTrack(track, call.stream);
+  }
+
+  // If no media arrives in time, say so instead of showing a green "Connected".
+  if (!call.watchdog) {
+    call.watchdog = setTimeout(() => {
+      if (!state.call || state.call !== call) return;
+      if (call.mediaLive) return;
+      setCallStatus('No audio — this network is blocking the call. Try the same WiFi, or add a TURN server.');
+    }, 15000);
   }
 
   return peer;
@@ -1471,7 +1494,14 @@ async function handleSignal(signal) {
     try {
       await peer.pc.setRemoteDescription(new RTCSessionDescription(signal.data));
       peer.started = true;
-      setCallStatus('Connected');
+
+      // Candidates that arrived before the answer were parked; they are the
+      // only way the two browsers find each other, so send them through now.
+      for (const candidate of peer.queue) {
+        try { await peer.pc.addIceCandidate(candidate); } catch { /* ignore */ }
+      }
+      peer.queue = [];
+      setCallStatus('Connecting…');
     } catch { setCallStatus('Could not connect'); }
     return;
   }
@@ -1669,6 +1699,7 @@ function leaveCall(notify) {
     for (const peerId of call.peers.keys()) signalTo(peerId, 'end', null);
   }
 
+  clearTimeout(call.watchdog);
   for (const peerId of [...call.peers.keys()]) closePeer(peerId);
   if (call.stream) call.stream.getTracks().forEach((t) => t.stop());
   if (call.shareStream) call.shareStream.getTracks().forEach((t) => t.stop());
