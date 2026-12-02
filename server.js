@@ -22,7 +22,7 @@ const { Server } = require('socket.io');
 const { db, UPLOAD_DIR, ADMIN_USERNAME } = require('./db');
 
 const PORT = Number(process.env.PORT) || 3000;
-const BUILD = 'v3.2 · 2026-12-02';
+const BUILD = 'v4.0 · 2026-12-02';
 const SESSION_COOKIE = 'chat_sid';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_BODY = 2000;
@@ -775,6 +775,7 @@ const server = http.createServer(app);
 const io = new Server(server, { maxHttpBufferSize: 1e5 });
 
 const online = new Map(); // userId -> { username, sockets: Set }
+const callRooms = new Map(); // callId -> { participants: Set<number>, kind, startedAt }
 
 function presenceList() {
   return [...online.entries()].map(([id, v]) => ({ id, username: v.username }));
@@ -860,6 +861,73 @@ io.on('connection', (socket) => {
     io.to(`room:${roomId}`).emit('read:update', { roomId, userId: user.id, lastReadId: messageId });
   });
 
+  // --- group call membership -------------------------------------------
+  socket.on('call:start', (payload) => {
+    const callId = String(payload?.callId || '').slice(0, 64);
+    if (!callId) return;
+    const kind = payload?.kind === 'video' ? 'video' : 'audio';
+    const peers = Array.isArray(payload?.peers) ? payload.peers.map(Number) : [];
+
+    const room = callRooms.get(callId) || { participants: new Set(), kind, startedAt: Date.now() };
+    room.participants.add(user.id);
+    for (const peer of peers) if (Number.isInteger(peer) && q.userById.get(peer)) room.participants.add(peer);
+    callRooms.set(callId, room);
+    socket.join(`call:${callId}`);
+  });
+
+  socket.on('call:invite', (payload) => {
+    const callId = String(payload?.callId || '').slice(0, 64);
+    const to = Number(payload?.to);
+    const room = callRooms.get(callId);
+    if (!room || !room.participants.has(user.id)) return;
+    if (!Number.isInteger(to) || to === user.id || !q.userById.get(to)) return;
+
+    room.participants.add(to);
+    io.to(`user:${to}`).emit('call:invite', {
+      callId,
+      from: user.id,
+      username: user.username,
+      kind: room.kind
+    });
+  });
+
+  socket.on('call:join', (payload) => {
+    const callId = String(payload?.callId || '').slice(0, 64);
+    const room = callRooms.get(callId);
+    if (!room) return;
+
+    room.participants.add(user.id);
+    socket.join(`call:${callId}`);
+
+    const peers = [...room.participants]
+      .filter((id) => id !== user.id)
+      .map((id) => {
+        const u = q.userById.get(id);
+        return u ? { id: u.id, username: u.username } : null;
+      })
+      .filter(Boolean);
+
+    socket.emit('call:peers', { callId, peers, kind: room.kind });
+    for (const peer of peers) {
+      io.to(`user:${peer.id}`).emit('call:peer-joined', {
+        callId, userId: user.id, username: user.username
+      });
+    }
+  });
+
+  socket.on('call:leave', (payload) => {
+    const callId = String(payload?.callId || '').slice(0, 64);
+    const room = callRooms.get(callId);
+    if (!room) return;
+
+    room.participants.delete(user.id);
+    socket.leave(`call:${callId}`);
+    for (const id of room.participants) {
+      io.to(`user:${id}`).emit('call:peer-left', { callId, userId: user.id });
+    }
+    if (room.participants.size === 0) callRooms.delete(callId);
+  });
+
   // --- WebRTC signalling: the server only relays, media is peer to peer ---
   socket.on('call:signal', (payload) => {
     const to = Number(payload?.to);
@@ -890,6 +958,7 @@ io.on('connection', (socket) => {
       from: user.id,
       username: user.username,
       type,
+      callId: payload?.callId ? String(payload.callId).slice(0, 64) : null,
       data: payload?.data ?? null
     });
   });

@@ -434,6 +434,35 @@ async function run() {
   sockB.emit('read:set', { roomId, messageId: aliceMsg.id });
   check('receipts work again once turned back on', (await restored).lastReadId === aliceMsg.id);
 
+
+  console.log('\n-- group call invite --');
+  const carolSock2 = await connect(carolBack.cookie);
+  sockA2.emit('call:start', { callId: 'call-test-1', kind: 'audio', peers: [bobId] });
+  await sleep(200);
+
+  const inviteSeen = waitFor(carolSock2, 'call:invite', 3000);
+  sockA2.emit('call:invite', { callId: 'call-test-1', to: carolId });
+  const invite = await inviteSeen;
+  check('a member can invite someone else into the call',
+    invite.callId === 'call-test-1' && invite.from === aliceId, JSON.stringify(invite));
+
+  const peersSeen = waitFor(carolSock2, 'call:peers', 3000);
+  const joinedSeen = waitFor(sockB, 'call:peer-joined', 3000);
+  carolSock2.emit('call:join', { callId: 'call-test-1' });
+  const peers = await peersSeen;
+  const joinedEvt = await joinedSeen;
+  check('the invited person is told who is already in the call', peers.peers.length === 2, JSON.stringify(peers.peers));
+  check('the others are told someone joined', joinedEvt.userId === carolId, JSON.stringify(joinedEvt));
+
+  const leftSeen = waitFor(sockB, 'call:peer-left', 3000);
+  carolSock2.emit('call:leave', { callId: 'call-test-1' });
+  check('leaving the call is announced', (await leftSeen).userId === carolId);
+
+  const outsiderInvite = waitFor(carolSock2, 'call:invite', 1200).then(() => true).catch(() => false);
+  sockB.emit('call:invite', { callId: 'call-not-mine', to: carolId });
+  check('nobody can invite into a call they are not in', (await outsiderInvite) === false);
+  carolSock2.disconnect();
+
   console.log('\n-- persistence across restart --');
   sockA2.disconnect(); sockB.disconnect(); sockB2.disconnect(); carolSock.disconnect();
   await stopServer(server);

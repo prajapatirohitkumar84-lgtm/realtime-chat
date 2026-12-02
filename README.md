@@ -21,7 +21,8 @@ One Node process, one SQLite file, no external services to sign up for.
   carol"), like a group chat. Opening a channel joins you to it, and everyone
   else's list updates immediately.
 - **Chats and channels are separate**, like a messaging app: the Chat section lists
-  only your direct messages, and channels live in their own Channels section.
+  only your direct messages, and channels live in their own Channels section. Every
+  name shows a green dot when that person is online.
 - **Teams-style layout** — an icon rail on the left switches the list column
   between Chat, Calls, Activity, Channels and Files, with the conversation on the
   right. Unread activity shows as a badge on the rail.
@@ -50,11 +51,14 @@ One Node process, one SQLite file, no external services to sign up for.
   config table). Without it, the first account to register is the admin. Stats (users,
   messages, files, storage), suspend/unsuspend people, promote to admin, and
   delete any message. Suspended users are logged out and cannot sign in.
-- **Voice and video calls** — 1-to-1 calls inside a direct message, WebRTC peer to
-  peer with Socket.IO carrying only the signalling. You can turn the camera on in
-  the middle of a voice call, and share your screen in either kind of call; the
-  connection renegotiates so the other person sees it without rejoining. See the
-  caveats below.
+- **Voice and video calls in a floating window** — the call opens as a small
+  draggable panel over the chat, with one tile per person, a minimise button and
+  mute / camera / screen share / end. You can turn the camera on in the middle of a
+  voice call; the connection renegotiates so the other person sees it without
+  rejoining.
+- **Group calls** — "Add member" inside the call invites anyone else; they get a
+  join prompt and connect to everyone already on the call (a peer-to-peer mesh, so
+  each person sends their media to each other person). Best with 3-4 people.
 
 ## Run it locally
 
@@ -191,5 +195,5 @@ is possible, but it is a separate project — not a switch to flip.
 
 ## Health check
 
-`GET /healthz` returns `{"ok":true,"build":"v3.2 · 2026-12-02"}`. The build stamp
+`GET /healthz` returns `{"ok":true,"build":"v4.0 · 2026-12-02"}`. The build stamp
 is also shown at the bottom of the sidebar, so you can tell which version is running.

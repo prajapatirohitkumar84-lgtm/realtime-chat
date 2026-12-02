@@ -226,11 +226,20 @@ async function run() {
     if (btn) btn.click();
   });
   await bob.waitForFunction(() => {
-    const v = document.getElementById('remote-video');
-    return v && v.srcObject && v.srcObject.getVideoTracks().length > 0;
+    const v = document.querySelector('#call-tiles video[data-local="false"]');
+    return !!(v && v.srcObject && v.srcObject.getVideoTracks().length);
   }, { timeout: 20000 }).catch(() => {});
-  const remoteLive = await bob.$eval('#remote-video', (v) => !!(v.srcObject && v.srcObject.getTracks().length));
+  const remoteLive = await bob.evaluate(() => {
+    const v = document.querySelector('#call-tiles video[data-local="false"]');
+    return !!(v && v.srcObject && v.srcObject.getTracks().length);
+  });
   check('call connects and remote video streams', remoteLive);
+  check('the call opens as a floating window', await bob.$eval('#call-modal', (el) => getComputedStyle(el).position === 'fixed'));
+
+  await alice.click('#call-add');
+  await alice.waitForSelector('#call-invite:not([hidden])', { timeout: 4000 });
+  check('the call window can invite another person', true);
+  await alice.click('#call-add');
   await alice.screenshot({ path: `${SHOTS}/06-call.png` });
 
   await alice.click('#call-end');
@@ -241,8 +250,8 @@ async function run() {
 
   console.log('\n-- voice call upgrades to video --');
   const tracksOn = async () => bob.evaluate(() => {
-    const v = document.getElementById('remote-video');
-    return v.srcObject ? v.srcObject.getTracks().map((t) => t.kind) : [];
+    const v = document.querySelector('#call-tiles video[data-local="false"]');
+    return v && v.srcObject ? v.srcObject.getTracks().map((t) => t.kind) : [];
   });
 
   await alice.click('#call-audio');
