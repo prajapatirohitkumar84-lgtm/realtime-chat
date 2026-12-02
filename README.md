@@ -51,6 +51,9 @@ One Node process, one SQLite file, no external services to sign up for.
   config table). Without it, the first account to register is the admin. Stats (users,
   messages, files, storage), suspend/unsuspend people, promote to admin, and
   delete any message. Suspended users are logged out and cannot sign in.
+- **Call buttons are always visible** in the conversation header, labelled Voice
+  and Video. Inside a channel they are disabled (calls are 1-to-1) instead of
+  disappearing, so the feature is never mistaken for missing.
 - **Voice and video calls in a floating window** — the call opens as a small
   draggable panel over the chat, with one tile per person, a minimise button and
   mute / camera / screen share / end. You can turn the camera on in the middle of a

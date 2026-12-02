@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#12141a" />
+<title>Chat</title>
+<link rel="stylesheet" href="/styles.css?v=8" />
+</head>
+<body>
+
+<!-- ---------------------------------------------------------- sign in -->
+<div id="auth" class="auth" hidden>
+  <form class="auth-card" id="auth-form" autocomplete="on">
+    <h1 class="brand">Chat<span class="dot">.</span></h1>
+    <p class="auth-sub" id="auth-sub">Sign in to your account</p>
+
+    <label class="field">
+      <span>Username</span>
+      <input id="auth-username" name="username" autocomplete="username" autocapitalize="none"
+             spellcheck="false" maxlength="20" required />
+    </label>
+
+    <label class="field">
+      <span>Password</span>
+      <input id="auth-password" name="password" type="password" autocomplete="current-password"
+             minlength="8" maxlength="200" required />
+    </label>
+
+    <p class="form-error" id="auth-error" role="alert" hidden></p>
+
+    <button class="btn primary" id="auth-submit" type="submit">Sign in</button>
+
+    <p class="auth-switch">
+      <span id="auth-switch-text">New here?</span>
+      <button type="button" class="link" id="auth-switch">Create an account</button>
+    </p>
+  </form>
+</div>
+
+<!-- ---------------------------------------------------------- app -->
+<div id="app" class="app" hidden>
+
+  <!-- icon rail -->
+  <nav class="rail" aria-label="Sections">
+    <button class="rail-btn active" data-section="chat" title="Chat" aria-label="Chat">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9.9 9.9 0 0 1-3.9-.8L3 21l1.9-4.6A8.4 8.4 0 0 1 12 3.1a8.4 8.4 0 0 1 9 8.4z"/></svg>
+      <span class="rail-badge" id="badge-chat" hidden></span>
+    </button>
+
+    <button class="rail-btn" data-section="calls" title="Calls" aria-label="Calls">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg>
+    </button>
+
+    <button class="rail-btn" data-section="activity" title="Activity" aria-label="Activity">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+      <span class="rail-badge" id="badge-activity" hidden></span>
+    </button>
+
+    <button class="rail-btn" data-section="teams" title="Channels" aria-label="Channels">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9"/><path d="M16 3.1a4 4 0 0 1 0 7.8"/></svg>
+    </button>
+
+    <button class="rail-btn" data-section="files" title="Files" aria-label="Files">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+    </button>
+
+    <div class="rail-gap"></div>
+
+    <button class="rail-btn" id="theme-toggle" title="Light / dark theme" aria-label="Toggle theme">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+    </button>
+
+    <button class="rail-avatar" id="profile-btn" title="Your account" aria-label="Your account">?</button>
+
+    <div class="profile-menu" id="profile-menu" hidden>
+      <div class="profile-head">
+        <span class="avatar" id="me-avatar">?</span>
+        <div class="me-text">
+          <strong id="me-name">—</strong>
+          <span class="muted" id="me-role">—</span>
+        </div>
+      </div>
+      <button class="menu-item" id="receipts-btn">Read receipts: on</button>
+      <button class="menu-item" id="notify-btn" hidden>Enable desktop alerts</button>
+      <button class="menu-item" id="admin-btn" hidden>Admin dashboard</button>
+      <button class="menu-item" id="theme-menu">Switch to light theme</button>
+      <button class="menu-item danger" id="logout">Sign out</button>
+    </div>
+  </nav>
+
+  <!-- list column -->
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-head">
+      <span class="panel-title" id="panel-title">Chat</span>
+      <span class="panel-actions" id="panel-actions"></span>
+      <button class="icon-btn" id="close-sidebar" aria-label="Close menu">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+
+    <div class="search-wrap" id="search-wrap">
+      <input id="search" type="search" placeholder="Search messages…" autocomplete="off" />
+      <ul class="list results" id="search-results" hidden></ul>
+    </div>
+
+    <nav class="nav" id="panel-body"></nav>
+
+    <footer class="sidebar-foot">
+      <div class="foot-row">
+        <span id="build">—</span>
+        <span class="muted" id="online-count">— online</span>
+      </div>
+    </footer>
+  </aside>
+
+  <!-- conversation -->
+  <main class="chat">
+    <header class="chat-head">
+      <button class="icon-btn menu-btn" id="open-sidebar" aria-label="Open menu">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+      </button>
+      <div class="chat-title">
+        <h2 id="chat-name">Select a conversation</h2>
+        <p class="muted" id="chat-sub"></p>
+      </div>
+      <div class="chat-actions">
+        <button class="icon-btn call-btn" id="call-audio" title="Start a voice call" aria-label="Voice call" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg>
+          <span class="call-label">Voice</span>
+        </button>
+        <button class="icon-btn call-btn" id="call-video" title="Start a video call" aria-label="Video call" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+          <span class="call-label">Video</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="messages" id="messages" aria-live="polite"></div>
+    <div class="typing" id="typing" hidden></div>
+
+    <div class="suggestions" id="suggestions" hidden></div>
+
+    <form class="composer" id="composer" autocomplete="off">
+      <input type="file" id="file-input" hidden />
+      <button type="button" class="icon-btn attach" id="attach" title="Attach a file" aria-label="Attach a file">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.4 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.2-9.19a4 4 0 0 1 5.65 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+      </button>
+      <button type="button" class="icon-btn attach" id="suggest" title="Smart replies" aria-label="Smart replies">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 4.6L18.5 9.5 13.9 11.4 12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"/><path d="M18 16l.9 2.1L21 19l-2.1.9L18 22l-.9-2.1L15 19l2.1-.9L18 16z"/></svg>
+      </button>
+      <textarea id="input" rows="1" maxlength="2000" placeholder="Write a message…" disabled></textarea>
+      <button class="btn primary send" type="submit" id="send" disabled>Send</button>
+    </form>
+  </main>
+
+  <div class="scrim" id="scrim" hidden></div>
+</div>
+
+<!-- ---------------------------------------------------------- admin panel -->
+<div class="modal" id="admin-modal" hidden>
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>Admin dashboard</h2>
+      <button class="icon-btn" id="admin-close" aria-label="Close">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="modal-body" id="admin-body"></div>
+  </div>
+</div>
+
+<!-- ---------------------------------------------------------- call (floating) -->
+<div class="call-float" id="call-modal" hidden>
+  <div class="call-float-head" id="call-drag">
+    <span class="call-dot"></span>
+    <strong id="call-title">Call</strong>
+    <span class="muted small" id="call-status">Connecting…</span>
+    <button class="icon-btn" id="call-min" title="Minimise" aria-label="Minimise">–</button>
+  </div>
+
+  <div class="call-tiles" id="call-tiles"></div>
+
+  <div class="call-invite" id="call-invite" hidden>
+    <p class="muted small">Invite someone to this call</p>
+    <ul class="list" id="invite-list"></ul>
+  </div>
+
+  <div class="call-controls">
+    <button class="btn" id="call-mute">Mute</button>
+    <button class="btn" id="call-cam">Camera off</button>
+    <button class="btn" id="call-share">Share screen</button>
+    <button class="btn" id="call-add">Add member</button>
+    <button class="btn danger" id="call-end">End call</button>
+  </div>
+</div>
+
+<!-- ---------------------------------------------------------- image viewer -->
+<div class="modal lightbox" id="lightbox" hidden>
+  <img id="lightbox-img" alt="Shared image" />
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script src="/app.js?v=8"></script>
+</body>
+</html>

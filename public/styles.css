@@ -884,3 +884,35 @@ button { font: inherit; cursor: pointer; }
 @media (max-width: 760px) {
   .call-float { right: 8px; bottom: 8px; left: 8px; width: auto; }
 }
+
+/* --- make the call buttons obvious, not two small grey icons --- */
+.chat-actions { gap: 8px; }
+.icon-btn.call-btn {
+  width: auto;
+  height: 32px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+  border-radius: 999px;
+}
+.icon-btn.call-btn svg { width: 15px; height: 15px; }
+.icon-btn.call-btn:hover { border-color: var(--accent); color: var(--accent); }
+.call-label { font-size: 12.5px; font-weight: 600; }
+
+@media (max-width: 520px) {
+  .icon-btn.call-btn { width: 32px; padding: 0; justify-content: center; border-radius: 50%; }
+  .icon-btn.call-btn .call-label { display: none; }
+}
+
+/* call buttons stay visible everywhere; disabled inside a channel */
+.icon-btn.call-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  border-style: dashed;
+}
+.icon-btn.call-btn:disabled:hover { border-color: var(--line); color: var(--text); }
+.list li.muted { white-space: normal; line-height: 1.35; }

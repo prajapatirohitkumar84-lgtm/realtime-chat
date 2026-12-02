@@ -586,8 +586,15 @@ async function openRoom(target) {
   els.input.disabled = false;
   els.send.disabled = false;
   els.input.placeholder = `Message ${target.kind === 'room' ? '#' + target.name : target.name}`;
-  els.callAudio.hidden = target.kind !== 'dm';
-  els.callVideo.hidden = target.kind !== 'dm';
+  // Call buttons are always visible; in a channel they are disabled, because
+  // calls are 1-to-1. Hidden buttons made people think the feature was gone.
+  const isDm = target.kind === 'dm';
+  els.callAudio.hidden = false;
+  els.callVideo.hidden = false;
+  els.callAudio.disabled = !isDm;
+  els.callVideo.disabled = !isDm;
+  els.callAudio.title = isDm ? 'Start a voice call' : 'Calls work in direct messages';
+  els.callVideo.title = isDm ? 'Start a video call' : 'Calls work in direct messages';
   els.suggestions.hidden = true;
   els.searchResults.hidden = true;
   els.search.value = '';
