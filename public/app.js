@@ -43,7 +43,7 @@ const els = {
   callAudio: $('call-audio'), callVideo: $('call-video'),
   callModal: $('call-modal'), callTitle: $('call-title'), callStatus: $('call-status'),
   callTiles: $('call-tiles'), callInvite: $('call-invite'), inviteList: $('invite-list'),
-  callSound: $('call-sound'), callSinks: $('call-sinks'),
+  callSound: $('call-sound'), callSinks: $('call-sinks'), callDiag: $('call-diag'),
   callMute: $('call-mute'), callCam: $('call-cam'), callEnd: $('call-end'),
   localVideo: $('local-video'), remoteVideo: $('remote-video'), remoteHint: $('remote-hint'),
   callShare: $('call-share'),
@@ -1231,6 +1231,67 @@ function ensureAudioSink(peerId, stream) {
   }
 }
 
+let audioCtx = null;
+function analyserFor(stream) {
+  if (!stream || !stream.getAudioTracks().length) return null;
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const source = audioCtx.createMediaStreamSource(stream);
+    const analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 512;
+    source.connect(analyser);
+    return analyser;
+  } catch {
+    return null;
+  }
+}
+
+function levelOf(analyser) {
+  if (!analyser) return 0;
+  const data = new Uint8Array(analyser.frequencyBinCount);
+  analyser.getByteTimeDomainData(data);
+  let peak = 0;
+  for (const v of data) peak = Math.max(peak, Math.abs(v - 128));
+  return peak;
+}
+
+function bars(level) {
+  const filled = Math.min(5, Math.round((level / 40) * 5));
+  return '▮'.repeat(filled) + '▯'.repeat(5 - filled);
+}
+
+function startMeters() {
+  stopMeters();
+  state.meterTimer = setInterval(() => {
+    const call = state.call;
+    if (!call || !els.callDiag) return;
+
+    if (!call.micAnalyser && call.stream) call.micAnalyser = analyserFor(call.stream);
+
+    const mine = levelOf(call.micAnalyser);
+    const parts = [`Mic ${bars(mine)}`];
+
+    for (const peer of call.peers.values()) {
+      if (!peer.analyser) peer.analyser = analyserFor(peer.stream);
+      const lvl = levelOf(peer.analyser);
+      parts.push(`${peer.name} ${bars(lvl)}`);
+      // Sound is arriving but the element is paused: resume it.
+      if (lvl > 6) {
+        const sink = els.callSinks && els.callSinks.querySelector(`[data-peer="${peer.id}"]`);
+        if (sink && sink.paused) sink.play().catch(() => {});
+      }
+    }
+
+    const states = [...call.peers.values()].map((p) => p.pc.connectionState).join(', ');
+    els.callDiag.textContent = parts.join(' · ') + (states ? ` · ${states}` : '');
+  }, 500);
+}
+
+function stopMeters() {
+  if (state.meterTimer) clearInterval(state.meterTimer);
+  state.meterTimer = null;
+}
+
 function showSoundHint() {
   if (els.callSound) els.callSound.hidden = false;
 }
@@ -1382,6 +1443,7 @@ async function startCall(video) {
   }
 
   showCallPanel(video ? 'Video call' : 'Voice call');
+  startMeters();
   setCallStatus('Ringing…');
   els.callCam.textContent = video ? 'Camera off' : 'Camera on';
 
@@ -1449,6 +1511,7 @@ async function acceptIncoming(invite) {
   }
 
   showCallPanel(invite.video ? 'Video call' : 'Voice call');
+  startMeters();
   setCallStatus('Connecting…');
   els.callCam.textContent = invite.video ? 'Camera off' : 'Camera on';
 
@@ -1748,6 +1811,7 @@ function leaveCall(notify) {
   state.call = null;
   pendingInvite = null;
   if (els.callSinks) els.callSinks.innerHTML = '';
+  stopMeters();
   clearSoundHint();
   hideCallPanel();
 }

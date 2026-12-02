@@ -930,3 +930,15 @@ button { font: inherit; cursor: pointer; }
   font-size: 12.5px;
   font-weight: 600;
 }
+
+/* live mic/peer levels, so a silent call can be diagnosed without devtools */
+.call-diag {
+  padding: 6px 10px;
+  font-size: 11px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
