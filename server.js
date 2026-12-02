@@ -19,10 +19,10 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const multer = require('multer');
 const { Server } = require('socket.io');
-const { db, UPLOAD_DIR } = require('./db');
+const { db, UPLOAD_DIR, ADMIN_USERNAME } = require('./db');
 
 const PORT = Number(process.env.PORT) || 3000;
-const BUILD = 'v3.1 · 2026-12-02';
+const BUILD = 'v3.2 · 2026-12-02';
 const SESSION_COOKIE = 'chat_sid';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_BODY = 2000;
@@ -45,10 +45,11 @@ const q = {
   setBanned: db.prepare('UPDATE users SET banned = ? WHERE id = ?'),
   setRole: db.prepare('UPDATE users SET role = ? WHERE id = ?'),
   countUsers: db.prepare('SELECT COUNT(*) AS n FROM users'),
+  countAdmins: db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'"),
 
   insertSession: db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)'),
   sessionUser: db.prepare(
-    'SELECT u.id, u.username, u.role, u.banned FROM sessions s JOIN users u ON u.id = s.user_id ' +
+    'SELECT u.id, u.username, u.role, u.banned, u.read_receipts FROM sessions s JOIN users u ON u.id = s.user_id ' +
     "WHERE s.token = ? AND s.expires_at > datetime('now')"
   ),
   deleteSession: db.prepare('DELETE FROM sessions WHERE token = ?'),
@@ -145,6 +146,9 @@ const q = {
     'ORDER BY f.id DESC LIMIT 100'
   ),
 
+  messageInRoom: db.prepare('SELECT id FROM messages WHERE id = ? AND room_id = ?'),
+  prefsById: db.prepare('SELECT read_receipts FROM users WHERE id = ?'),
+  setReadReceipts: db.prepare('UPDATE users SET read_receipts = ? WHERE id = ?'),
   getRead: db.prepare('SELECT last_read_id FROM room_reads WHERE room_id = ? AND user_id = ?'),
   upsertRead: db.prepare(
     'INSERT INTO room_reads (room_id, user_id, last_read_id, updated_at) ' +
@@ -288,8 +292,12 @@ app.post('/api/register', (req, res) => {
   const info = q.insertUser.run(username, hash);
   const userId = Number(info.lastInsertRowid);
 
-  // First account on a fresh install runs the place.
-  if (q.countUsers.get().n === 1) q.setRole.run('admin', userId);
+  // Admin is the ADMIN_USERNAME account when that is configured, otherwise the
+  // first account to register.
+  const isConfiguredAdmin = ADMIN_USERNAME
+    ? username.toLowerCase() === ADMIN_USERNAME.toLowerCase()
+    : q.countUsers.get().n === 1;
+  if (isConfiguredAdmin) q.setRole.run('admin', userId);
 
   const token = startSession(userId);
   setSessionCookie(req, res, token);
@@ -337,7 +345,12 @@ app.get('/api/bootstrap', (req, res) => {
   if (!user) return res.json({ user: null, build: BUILD });
   req.user = user;
   res.json({
-    user: { id: user.id, username: user.username, role: user.role },
+    user: {
+      id: user.id,
+      username: user.username,
+      role: user.role,
+      readReceipts: !!user.read_receipts
+    },
     build: BUILD,
     rooms: publicRoomsWithMembers(),
     dms: dmListFor(user.id),
@@ -514,10 +527,21 @@ app.patch('/api/read', requireAuth, (req, res) => {
   const room = q.roomById.get(roomId);
   if (!canAccessRoom(room, req.user.id)) return res.status(404).json({ error: 'Conversation not found.' });
   if (!Number.isInteger(messageId) || messageId <= 0) return res.status(400).json({ error: 'Bad message id.' });
+  if (!q.messageInRoom.get(messageId, roomId)) {
+    return res.status(400).json({ error: 'That message is not in this conversation.' });
+  }
+  if (!req.user.read_receipts) return res.json({ ok: true, stored: false });
 
   q.upsertRead.run(roomId, req.user.id, messageId);
   io.to(`room:${roomId}`).emit('read:update', { roomId, userId: req.user.id, lastReadId: messageId });
   res.json({ ok: true });
+});
+
+app.post('/api/settings/read-receipts', requireAuth, (req, res) => {
+  const enabled = req.body?.enabled ? 1 : 0;
+  q.setReadReceipts.run(enabled, req.user.id);
+  req.user.read_receipts = enabled;
+  res.json({ ok: true, readReceipts: !!enabled });
 });
 
 /* ------------------------------------------------------------------ *
@@ -648,6 +672,9 @@ app.post('/api/admin/users/:id/role', requireAdmin, (req, res) => {
   const target = q.userById.get(Number(req.params.id));
   if (!target) return res.status(404).json({ error: 'No such user.' });
   const role = req.body?.role === 'admin' ? 'admin' : 'user';
+  if (role === 'user' && target.role === 'admin' && q.countAdmins.get().n <= 1) {
+    return res.status(400).json({ error: 'This is the only admin. Promote someone else first.' });
+  }
   q.setRole.run(role, target.id);
   res.json({ ok: true, role });
 });
@@ -826,6 +853,9 @@ io.on('connection', (socket) => {
     const room = q.roomById.get(roomId);
     if (!canAccessRoom(room, user.id)) return;
     if (!Number.isInteger(messageId) || messageId <= 0) return;
+    if (!q.messageInRoom.get(messageId, roomId)) return;
+    const prefs = q.prefsById.get(user.id);
+    if (!prefs || !prefs.read_receipts) return;   // this person keeps their reading private
     q.upsertRead.run(roomId, user.id, messageId);
     io.to(`room:${roomId}`).emit('read:update', { roomId, userId: user.id, lastReadId: messageId });
   });

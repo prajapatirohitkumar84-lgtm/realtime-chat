@@ -107,12 +107,24 @@ ensureColumn('users', 'banned', "banned INTEGER NOT NULL DEFAULT 0");
 ensureColumn('messages', 'kind', "kind TEXT NOT NULL DEFAULT 'text'");
 ensureColumn('messages', 'file_id', 'file_id INTEGER');
 ensureColumn('files', 'stored_name', "stored_name TEXT NOT NULL DEFAULT ''");
+ensureColumn('users', 'read_receipts', 'read_receipts INTEGER NOT NULL DEFAULT 1');
 
-// The very first account becomes the admin, so a fresh install always has one.
-db.prepare(
-  "UPDATE users SET role = 'admin' WHERE id = (SELECT MIN(id) FROM users) " +
-  "AND NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin')"
-).run();
+// Who is admin: set ADMIN_USERNAME on the host and that account is promoted on
+// every start. Without it, the first account becomes admin so a fresh install
+// always has one.
+const ADMIN_USERNAME = (process.env.ADMIN_USERNAME || '').trim();
+if (ADMIN_USERNAME) {
+  const promoted = db.prepare("UPDATE users SET role = 'admin' WHERE username = ?").run(ADMIN_USERNAME);
+  if (promoted.changes === 0) {
+    console.log(`ADMIN_USERNAME "${ADMIN_USERNAME}" is set but no such account exists yet. ` +
+      'It will become admin as soon as that username registers.');
+  }
+} else {
+  db.prepare(
+    "UPDATE users SET role = 'admin' WHERE id = (SELECT MIN(id) FROM users) " +
+    "AND NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin')"
+  ).run();
+}
 
 // --- channel names are unique; DM rooms are named too, so partial index -----
 // Older runs could insert a starter channel once per boot. Merge any such
@@ -150,4 +162,4 @@ db.prepare(
   "WHERE r.kind = 'room'"
 ).run();
 
-module.exports = { db, DB_PATH, DATA_DIR, UPLOAD_DIR };
+module.exports = { db, DB_PATH, DATA_DIR, UPLOAD_DIR, ADMIN_USERNAME };

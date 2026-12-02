@@ -19,6 +19,7 @@ const state = {
   pendingIce: [],
   searchTimer: null,
   section: 'chat',
+  readReceipts: true,
   calls: [],
   activity: [],
   files: []
@@ -47,6 +48,7 @@ const els = {
   panelBody: $('panel-body'), panelTitle: $('panel-title'), panelActions: $('panel-actions'),
   searchWrap: $('search-wrap'), profileBtn: $('profile-btn'), profileMenu: $('profile-menu'),
   themeToggle: $('theme-toggle'), themeMenu: $('theme-menu'), meRole: $('me-role'),
+  receiptsBtn: $('receipts-btn'),
   badgeChat: $('badge-chat'), badgeActivity: $('badge-activity'),
   lightbox: $('lightbox'), lightboxImg: $('lightbox-img')
 };
@@ -141,6 +143,8 @@ async function enterApp() {
   els.build.textContent = data.build;
   els.meRole.textContent = data.user.role === 'admin' ? 'Admin' : 'Member';
   els.profileBtn.textContent = data.user.username.slice(0, 1);
+  state.readReceipts = data.user.readReceipts !== false;
+  paintReceiptsButton();
   els.adminBtn.hidden = data.user.role !== 'admin';
   applyTheme(localStorage.getItem('chat-theme') || 'dark');
   loadActivity();
@@ -152,8 +156,13 @@ async function enterApp() {
   renderSidebar();
   connectSocket();
 
-  const first = state.rooms[0];
-  if (first) openRoom({ id: first.id, kind: 'room', name: first.name });
+  // Land on the newest chat, the way a messaging app does.
+  if (state.dms.length) {
+    const dm = state.dms[0];
+    openRoom({ id: dm.id, kind: 'dm', name: dm.username, otherId: dm.otherId });
+  } else if (state.rooms[0]) {
+    openRoom({ id: state.rooms[0].id, kind: 'room', name: state.rooms[0].name });
+  }
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -228,41 +237,9 @@ function emptyRow(text) {
 }
 
 function renderChatPanel(body) {
-  body.append(sectionTitle('Channels', { id: 'new-room', title: 'New channel', onClick: promptNewRoom }));
-
-  const roomList = document.createElement('ul');
-  roomList.className = 'list';
-  roomList.id = 'room-list';
-  for (const room of state.rooms) {
-    const li = document.createElement('li');
-    li.dataset.id = room.id;
-    if (state.active && state.active.kind === 'room' && state.active.id === room.id) li.classList.add('active');
-
-    li.classList.add('room-row');
-
-    const tag = document.createElement('span');
-    tag.className = 'room-avatar';
-    tag.textContent = '#';
-
-    const text = document.createElement('span');
-    text.className = 'room-text';
-
-    const label = document.createElement('span');
-    label.className = 'label';
-    label.textContent = room.name;
-
-    const sub = document.createElement('span');
-    sub.className = 'room-sub';
-    sub.textContent = memberLine(room);
-
-    text.append(label, sub);
-    li.append(tag, text);
-    li.addEventListener('click', () => openRoom({ id: room.id, kind: 'room', name: room.name }));
-    roomList.append(li);
-  }
-  body.append(roomList);
-
-  body.append(sectionTitle('Direct messages', { id: 'new-dm', title: 'New direct message', onClick: toggleDmPicker }));
+  body.append(sectionTitle('Direct messages', {
+    id: 'new-dm', title: 'New direct message', onClick: toggleDmPicker
+  }));
 
   const dmList = document.createElement('ul');
   dmList.className = 'list';
@@ -270,22 +247,33 @@ function renderChatPanel(body) {
   for (const dm of state.dms) {
     const li = document.createElement('li');
     li.dataset.id = dm.id;
+    li.classList.add('room-row');
     if (state.active && state.active.kind === 'dm' && state.active.id === dm.id) li.classList.add('active');
 
     const avatar = document.createElement('span');
-    avatar.className = 'avatar';
+    avatar.className = 'room-avatar';
     avatar.textContent = dm.username.slice(0, 1);
+
+    const text = document.createElement('span');
+    text.className = 'room-text';
 
     const label = document.createElement('span');
     label.className = 'label';
     label.textContent = dm.username;
 
-    li.append(avatar, label);
+    const sub = document.createElement('span');
+    sub.className = 'room-sub';
+    sub.textContent = dm.lastMessage ? dm.lastMessage : 'Tap to start chatting';
+
+    text.append(label, sub);
+    li.append(avatar, text);
     li.addEventListener('click', () => openRoom({
       id: dm.id, kind: 'dm', name: dm.username, otherId: dm.otherId
     }));
     dmList.append(li);
   }
+  if (!state.dms.length) dmList.append(emptyRow('No chats yet. Tap + to message someone.'));
+
   body.append(dmList);
 
   const picker = document.createElement('ul');
@@ -798,6 +786,7 @@ function bumpDmPreview(msg) {
 // Tell the server how far this person has read, so the sender sees ✓✓.
 function markRead() {
   if (!state.active || !state.socket) return;
+  if (!state.readReceipts) return;
   const rows = els.messages.querySelectorAll('.msg');
   if (!rows.length) return;
   const lastId = Number(rows[rows.length - 1].dataset.id);
@@ -1582,6 +1571,30 @@ els.lightbox.addEventListener('click', () => { els.lightbox.hidden = true; });
 /* ------------------------------------------------------------------ *
  * theme
  * ------------------------------------------------------------------ */
+function paintReceiptsButton() {
+  if (!els.receiptsBtn) return;
+  els.receiptsBtn.textContent = `Read receipts: ${state.readReceipts ? 'on' : 'off'}`;
+}
+
+async function toggleReceipts() {
+  const next = !state.readReceipts;
+  try {
+    await api('/api/settings/read-receipts', {
+      method: 'POST',
+      body: JSON.stringify({ enabled: next })
+    });
+    state.readReceipts = next;
+    paintReceiptsButton();
+    if (!next) {
+      state.otherLastRead = 0;
+      repaintTicks();
+    }
+    markRead();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
   localStorage.setItem('chat-theme', theme);
@@ -1596,6 +1609,7 @@ function toggleTheme() {
   applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
 }
 
+els.receiptsBtn.addEventListener('click', toggleReceipts);
 els.themeToggle.addEventListener('click', toggleTheme);
 els.themeMenu.addEventListener('click', toggleTheme);
 

@@ -20,6 +20,8 @@ One Node process, one SQLite file, no external services to sign up for.
 - **Group-style channel list** — each channel shows who is in it ("You, bob,
   carol"), like a group chat. Opening a channel joins you to it, and everyone
   else's list updates immediately.
+- **Chats and channels are separate**, like a messaging app: the Chat section lists
+  only your direct messages, and channels live in their own Channels section.
 - **Teams-style layout** — an icon rail on the left switches the list column
   between Chat, Calls, Activity, Channels and Files, with the conversation on the
   right. Unread activity shows as a badge on the rail.
@@ -36,13 +38,16 @@ One Node process, one SQLite file, no external services to sign up for.
   and open in a viewer; executables are refused. Downloads are access-checked, so a
   file in a DM cannot be opened by anyone outside that DM.
 - **Read receipts** — in a direct message, your own messages show ✓ when sent and a
-  blue ✓✓ once the other person has actually opened the chat.
+  blue ✓✓ once the other person has actually opened the chat. You can turn receipts
+  off for yourself in the profile menu; nothing is then sent or shown. A receipt is
+  only accepted for a message that really exists in that conversation.
 - **Search** — searches the text of every message you are allowed to see. A DM you
   are not part of never appears in someone else's results.
 - **Smart replies** — three suggested replies above the composer. Uses an AI model
   when `AI_API_KEY` is set, and falls back to local keyword-based suggestions
   (marked "Quick replies") when it is not.
-- **Admin dashboard** — the first account created is the admin. Stats (users,
+- **Admin dashboard** — who is admin is decided by `ADMIN_USERNAME` (see the
+  config table). Without it, the first account to register is the admin. Stats (users,
   messages, files, storage), suspend/unsuspend people, promote to admin, and
   delete any message. Suspended users are logged out and cannot sign in.
 - **Voice and video calls** — 1-to-1 calls inside a direct message, WebRTC peer to
@@ -114,6 +119,7 @@ systemd or pm2 so it restarts on reboot.
 | `PORT` | `3000` | Port to listen on. Most hosts set this for you. |
 | `DATABASE_PATH` | `./data/chat.db` | SQLite file. Point it at a mounted volume in production. |
 | `NODE_ENV` | — | Set to `production` on a live host. |
+| `ADMIN_USERNAME` | — | The username that is admin. Set this on a live host: without it, whoever registers first becomes admin — and on a host that resets its disk, that is a different person after every restart. |
 | `AI_API_KEY` | — | Optional. Enables AI smart replies (OpenAI-compatible API). |
 | `AI_API_URL` | `https://api.openai.com/v1/chat/completions` | Optional. Any OpenAI-compatible endpoint. |
 | `AI_MODEL` | `gpt-4o-mini` | Optional. Model name for smart replies. |
@@ -185,5 +191,5 @@ is possible, but it is a separate project — not a switch to flip.
 
 ## Health check
 
-`GET /healthz` returns `{"ok":true,"build":"v3.1 · 2026-12-02"}`. The build stamp
+`GET /healthz` returns `{"ok":true,"build":"v3.2 · 2026-12-02"}`. The build stamp
 is also shown at the bottom of the sidebar, so you can tell which version is running.

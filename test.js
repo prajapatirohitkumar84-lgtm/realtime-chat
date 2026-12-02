@@ -15,11 +15,11 @@ function check(name, cond, extra = '') {
   else { failures++; console.log(`  FAIL  ${name} ${extra}`); }
 }
 
-function startServer() {
+function startServer(extraEnv = {}) {
   return new Promise((resolve, reject) => {
     const proc = spawn(process.execPath, ['server.js'], {
       cwd: __dirname,
-      env: { ...process.env, PORT: String(PORT), DATABASE_PATH: DB },
+      env: { ...process.env, PORT: String(PORT), DATABASE_PATH: DB, ...extraEnv },
       stdio: ['ignore', 'pipe', 'pipe']
     });
     let out = '';
@@ -403,10 +403,45 @@ async function run() {
   const carolFiles = await get('/api/files', carolCookie);
   check('a DM file never appears for an outsider', !carolFiles.json.files.some((f) => f.name === 'secret.png'));
 
+
+  console.log('\n-- admin rules --');
+  const promoteByNormalUser = await post(`/api/admin/users/${carolId}/role`, { role: 'admin' }, bob.cookie);
+  check('a normal user cannot promote anyone (403)', promoteByNormalUser.status === 403,
+    JSON.stringify(promoteByNormalUser.json));
+
+  const demoteLastAdmin = await post(`/api/admin/users/${aliceId}/role`, { role: 'user' }, login.cookie);
+  check('the only admin cannot demote themselves (400)', demoteLastAdmin.status === 400,
+    JSON.stringify(demoteLastAdmin.json));
+
+  console.log('\n-- read receipt privacy --');
+  const foreignRead = await fetch(`${BASE}/api/read`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Cookie: login.cookie },
+    body: JSON.stringify({ roomId: dmId, messageId: 999999 })
+  });
+  check('a receipt must point at a message in that conversation (400)', foreignRead.status === 400);
+
+  await post('/api/settings/read-receipts', { enabled: false }, bob.cookie);
+  const bobBoot = await get('/api/bootstrap', bob.cookie);
+  check('the preference is saved', bobBoot.json.user.readReceipts === false);
+
+  const leaked = waitFor(sockA2, 'read:update', 1500).then(() => true).catch(() => false);
+  sockB.emit('read:set', { roomId, messageId: aliceMsg.id });
+  check('nothing is broadcast when the reader turned receipts off', (await leaked) === false);
+
+  await post('/api/settings/read-receipts', { enabled: true }, bob.cookie);
+  const restored = waitFor(sockA2, 'read:update', 2500);
+  sockB.emit('read:set', { roomId, messageId: aliceMsg.id });
+  check('receipts work again once turned back on', (await restored).lastReadId === aliceMsg.id);
+
   console.log('\n-- persistence across restart --');
   sockA2.disconnect(); sockB.disconnect(); sockB2.disconnect(); carolSock.disconnect();
   await stopServer(server);
-  server = await startServer();
+  server = await startServer({ ADMIN_USERNAME: 'carol' });
+  const carolBoot = await post('/api/login', { username: 'carol', password: 'hunter2hunter2' });
+  check('ADMIN_USERNAME decides who is admin on boot',
+    carolBoot.json && carolBoot.json.user && carolBoot.json.user.role === 'admin',
+    JSON.stringify(carolBoot.json));
   const afterRestart = await get(`/api/rooms/${roomId}/messages`, login.cookie);
   check('login session and history survive a restart',
     afterRestart.status === 200 && afterRestart.json.messages.length === 2);

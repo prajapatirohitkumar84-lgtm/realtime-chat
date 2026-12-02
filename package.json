@@ -1,6 +1,6 @@
 {
   "name": "realtime-chat",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "private": true,
   "description": "Real-time chat with rooms, direct messages, history and login",
   "main": "server.js",

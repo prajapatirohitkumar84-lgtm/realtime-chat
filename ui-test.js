@@ -93,20 +93,19 @@ async function run() {
   await signUp(alice, 'alice', 'correct-horse');
   check('alice lands in the app after signup', await alice.$eval('#app', (el) => !el.hidden));
   check('sidebar shows her username', (await alice.$eval('#me-name', (e) => e.textContent)) === 'alice');
-  check('default channels are listed', (await alice.$eval('#room-list', (e) => e.innerText)).includes('general'));
-
-  await alice.waitForFunction(() => document.querySelector('#chat-sub').textContent.trim().length > 0, { timeout: 6000 });
-  const firstRow = await alice.$eval('#room-list li', (el) => el.innerText.replace(/\n/g, ' | '));
-  check('channel row shows member names like a group chat', /You/.test(firstRow), firstRow);
-  const headSub = await alice.$eval('#chat-sub', (el) => el.textContent);
-  check('open channel header shows the members', /You/.test(headSub), headSub);
+  check('the app opens on the Chat section', (await alice.$eval('#panel-title', (e) => e.textContent)) === 'Chat');
+  check('channels are not mixed into the chat list', (await alice.$('#room-list')) === null);
+  check('chat list shows the direct messages heading',
+    (await alice.$eval('#panel-body', (e) => e.innerText)).toLowerCase().includes('direct messages'));
   check('build stamp is visible', /^v\d/.test(await alice.$eval('#build', (e) => e.textContent)));
 
   await signUp(bob, 'bob', 'hunter2hunter2');
   check('bob signs up in a separate browser session', (await bob.$eval('#me-name', (e) => e.textContent)) === 'bob');
 
   console.log('\n-- live messaging --');
-  await alice.waitForSelector('#room-list li.active', { timeout: 5000 });
+  // Channels live in the Channels section now, so wait for the conversation itself.
+  await alice.waitForFunction(
+    () => document.querySelector('#chat-name').textContent.trim().length > 1, { timeout: 6000 });
   await sendMessage(alice, 'Hello Bob, this is Alice');
   await new Promise((r) => setTimeout(r, 600));
 
@@ -152,19 +151,34 @@ async function run() {
   check('bob sees the DM in his DM list and it arrives live', true);
   await alice.screenshot({ path: `${SHOTS}/03-dm.png` });
 
-  console.log('\n-- channel creation --');
+  console.log('\n-- channels section --');
+  await alice.click('.rail-btn[data-section="teams"]');
+  await alice.waitForSelector('#room-list', { timeout: 6000 });
+
+  const channelRow = await alice.$eval('#room-list li', (el) => el.innerText.replace(/\n/g, ' | '));
+  check('channel row shows member names like a group chat', /You|No members/.test(channelRow), channelRow);
+
   alice.on('dialog', async (d) => { await d.accept('release-notes'); });
   await alice.click('#new-room');
   await alice.waitForFunction(
     () => document.querySelector('#chat-name').textContent === '#release-notes', { timeout: 5000 });
   check('new channel opens immediately', true);
+  check('open channel header shows the members',
+    /You/.test(await alice.$eval('#chat-sub', (el) => el.textContent)),
+    await alice.$eval('#chat-sub', (el) => el.textContent));
+
+  await bob.click('.rail-btn[data-section="teams"]');
+  await bob.waitForSelector('#room-list', { timeout: 6000 });
   await bob.waitForFunction(
     () => [...document.querySelectorAll('#room-list li')].some((n) => n.textContent.includes('release-notes')),
     { timeout: 5000 });
-  check('channel appears in the other user\'s sidebar live', true);
+  check('channel appears in the other user\'s list live', true);
 
 
   console.log('\n-- read receipts --');
+  // The previous section left the list on Channels, so come back to Chat first.
+  await alice.click('.rail-btn[data-section="chat"]');
+  await alice.waitForSelector('#dm-list li', { timeout: 6000 });
   await alice.click('#dm-list li');
   await alice.waitForFunction(() => document.querySelector('#chat-name').textContent === 'bob', { timeout: 5000 });
   await new Promise((r) => setTimeout(r, 800));
@@ -276,6 +290,23 @@ async function run() {
   await alice.click('#admin-close');
 
 
+
+  console.log('\n-- read receipt privacy --');
+  await alice.click('#profile-btn');
+  const receiptsLabel = await alice.$eval('#receipts-btn', (el) => el.textContent);
+  check('profile menu has a read receipts switch', /Read receipts: on/.test(receiptsLabel), receiptsLabel);
+
+  await alice.click('#receipts-btn');
+  await new Promise((r) => setTimeout(r, 400));
+  const offLabel = await alice.$eval('#receipts-btn', (el) => el.textContent);
+  check('read receipts can be turned off', /off/.test(offLabel), offLabel);
+
+  await alice.click('#receipts-btn');
+  await new Promise((r) => setTimeout(r, 400));
+  await alice.keyboard.press('Escape');
+  await alice.click('.rail-btn[data-section="chat"]');
+  await alice.waitForSelector('#dm-list', { timeout: 5000 });
+
   console.log('\n-- icon rail sections --');
   await alice.click('.rail-btn[data-section="calls"]');
   await alice.waitForSelector('#call-list', { timeout: 6000 });
@@ -309,7 +340,7 @@ async function run() {
   await alice.click('#theme-toggle');
   await new Promise((r) => setTimeout(r, 300));
   await alice.click('.rail-btn[data-section="chat"]');
-  await alice.waitForSelector('#room-list', { timeout: 6000 });
+  await alice.waitForSelector('#dm-list', { timeout: 6000 });
 
   console.log('\n-- mobile layout --');
   const phone = await ctxB.newPage();
