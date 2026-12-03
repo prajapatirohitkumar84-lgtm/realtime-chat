@@ -1,5 +1,9 @@
 'use strict';
 
+// Must match the server's BUILD stamp. The footer shows the server's version, so
+// without this a cached bundle can claim to be new while running old code.
+const CLIENT_BUILD = 'v5.2';
+
 /* ------------------------------------------------------------------ *
  * state
  * ------------------------------------------------------------------ */
@@ -158,6 +162,8 @@ async function enterApp() {
   applyTheme(localStorage.getItem('chat-theme') || 'dark');
   loadActivity();
   els.notifyBtn.hidden = !('Notification' in window) || Notification.permission !== 'default';
+
+  checkBuild(data.build);
 
   els.auth.hidden = true;
   els.app.hidden = false;
@@ -1701,6 +1707,25 @@ $('logout').addEventListener('click', async () => {
 els.lightbox.addEventListener('click', () => { els.lightbox.hidden = true; });
 
 /* ------------------------------------------------------------------ *
+ * version handshake
+ * ------------------------------------------------------------------ */
+function checkBuild(serverBuild) {
+  const server = String(serverBuild || '').split(' ')[0];
+  if (!server || server === CLIENT_BUILD) return;
+
+  const bar = $('stale-bar');
+  if (bar) bar.hidden = false;
+  console.warn(`Client ${CLIENT_BUILD} but server ${server} — reload needed`);
+
+  // Reload once by itself; the session flag stops a loop if they ever differ
+  // for a real reason.
+  if (!sessionStorage.getItem('build-reload')) {
+    sessionStorage.setItem('build-reload', '1');
+    setTimeout(() => window.location.reload(), 600);
+  }
+}
+
+/* ------------------------------------------------------------------ *
  * theme
  * ------------------------------------------------------------------ */
 function paintReceiptsButton() {
@@ -1742,6 +1767,7 @@ function toggleTheme() {
 }
 
 els.receiptsBtn.addEventListener('click', toggleReceipts);
+$('stale-reload').addEventListener('click', () => window.location.reload());
 els.themeToggle.addEventListener('click', toggleTheme);
 els.themeMenu.addEventListener('click', toggleTheme);
 

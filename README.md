@@ -237,6 +237,13 @@ It then says plainly what will happen: calls work, calls work only on the same
 network, or calls will connect and stay silent until a TURN server is added. This
 is the fastest way to tell a microphone problem from a network problem.
 
+## Version handshake
+
+`app.js` carries its own `CLIENT_BUILD`. If it does not match the server's build
+stamp, a banner appears and the page reloads once by itself (guarded by
+sessionStorage so it cannot loop). This catches the case where the footer shows a
+new version while the browser is still running an old bundle.
+
 ## Why the browser never runs an old bundle
 
 The build stamp comes from the API, so a cached `app.js` shows a new version

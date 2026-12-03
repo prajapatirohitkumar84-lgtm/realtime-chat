@@ -1133,3 +1133,20 @@ button { font: inherit; cursor: pointer; }
   font-size: 13px;
   line-height: 1.45;
 }
+
+/* version mismatch banner */
+.stale-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 8px 14px;
+  background: #7a4a00;
+  color: #ffe9c2;
+  font-size: 13px;
+}
