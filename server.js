@@ -22,7 +22,7 @@ const { Server } = require('socket.io');
 const { db, UPLOAD_DIR, ADMIN_USERNAME } = require('./db');
 
 const PORT = Number(process.env.PORT) || 3000;
-const BUILD = 'v5.0 · 2026-12-03';
+const BUILD = 'v5.1 · 2026-12-03';
 const SESSION_COOKIE = 'chat_sid';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_BODY = 2000;
@@ -32,7 +32,15 @@ const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use(express.json({ limit: '64kb' }));
-app.use(express.static(path.join(__dirname, 'public')));
+// Never let the browser hold on to an old app.js / styles.css after a deploy.
+// The build stamp comes from the API, so a cached bundle shows a new version
+// number while running old code — which is exactly how a "fixed" bug appears
+// unfixed. Assets are small, so no-store costs nothing here.
+app.use(express.static(path.join(__dirname, 'public'), {
+  etag: false,
+  lastModified: false,
+  setHeaders: (res) => res.setHeader('Cache-Control', 'no-store, must-revalidate')
+}));
 
 /* ------------------------------------------------------------------ *
  * prepared statements

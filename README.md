@@ -223,6 +223,13 @@ is possible, but it is a separate project — not a switch to flip.
 - Sessions are stored in the database, so signing out on one device leaves other
   devices signed in.
 
+## Why the browser never runs an old bundle
+
+The build stamp comes from the API, so a cached `app.js` shows a new version
+number while running old code — a fix then looks like it did nothing. Static
+files are therefore served with `Cache-Control: no-store`, and every deploy
+changes the `?v=` on the script and stylesheet tags.
+
 ## Health check
 
 `GET /healthz` returns `{"ok":true,"build":"v4.1 · 2026-12-02"}`. The build stamp
