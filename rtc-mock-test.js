@@ -126,11 +126,9 @@ async function run() {
 
   console.log('\n-- voice call, mocked transport --');
   await alice.click('#call-audio');
+  await bob.waitForSelector('#incoming-call:not([hidden])', { timeout: 8000 });
+  await bob.click('#incoming-accept');
   await bob.waitForSelector('#call-modal:not([hidden])', { timeout: 8000 });
-  await bob.evaluate(() => {
-    const btn = [...document.querySelectorAll('.call-controls .btn')].find((b) => b.textContent === 'Accept');
-    if (btn) btn.click();
-  });
   await new Promise((r) => setTimeout(r, 2500));
 
   const onePeerEach = await Promise.all([alice, bob].map((p) => p.evaluate(() => window.__pcs.length)));

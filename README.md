@@ -54,7 +54,13 @@ One Node process, one SQLite file, no external services to sign up for.
 - **Call buttons are always visible** in the conversation header, labelled Voice
   and Video. Inside a channel they are disabled (calls are 1-to-1) instead of
   disappearing, so the feature is never mistaken for missing.
-- **Voice and video calls in a floating window** — the call opens as a small
+- **WhatsApp-style calling** — an incoming call takes over the screen with the
+  caller's name and avatar, a ringing tone built with WebAudio, and big green
+  accept / red decline buttons. The call itself is full screen: remote video,
+  your own video in the corner, a running duration timer, and round controls for
+  mute, camera, screen share and end. Voice calls show the avatar until a camera
+  is switched on.
+- **Voice and video calls** — the call opens as a small
   draggable panel over the chat, with one tile per person, a minimise button and
   mute / camera / screen share / end. You can turn the camera on in the middle of a
   voice call; the connection renegotiates so the other person sees it without

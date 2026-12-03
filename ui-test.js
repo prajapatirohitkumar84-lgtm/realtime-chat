@@ -222,13 +222,14 @@ async function run() {
 
   console.log('\n-- voice/video call --');
   await alice.click('#call-video');
-  await bob.waitForSelector('#call-modal:not([hidden])', { timeout: 10000 });
-  check('the other person sees an incoming call', true);
+  await bob.waitForSelector('#incoming-call:not([hidden])', { timeout: 10000 });
+  check('the other person sees an incoming call screen', true);
+  check('the incoming screen names the caller',
+    (await bob.$eval('#incoming-name', (el) => el.textContent)).toLowerCase().includes('alice'),
+    await bob.$eval('#incoming-name', (el) => el.textContent));
 
-  await bob.evaluate(() => {
-    const btn = [...document.querySelectorAll('.call-controls .btn')].find((b) => b.textContent === 'Accept');
-    if (btn) btn.click();
-  });
+  await bob.click('#incoming-accept');
+  await bob.waitForSelector('#call-modal:not([hidden])', { timeout: 8000 });
   await bob.waitForFunction(() => {
     const v = document.getElementById('remote-video');
     return !!(v && v.srcObject && v.srcObject.getTracks().length > 0);
@@ -236,6 +237,9 @@ async function run() {
   const remoteLive = await bob.$eval('#remote-video', (v) => !!(v.srcObject && v.srcObject.getTracks().length));
   check('call connects and remote media streams', remoteLive);
   check('the remote video element is unmuted', await bob.$eval('#remote-video', (v) => v.muted === false));
+  check('the call screen shows a duration timer',
+    /^\d{2}:\d{2}$/.test(await bob.$eval('#call-timer', (el) => el.textContent)),
+    await bob.$eval('#call-timer', (el) => el.textContent));
   await alice.screenshot({ path: `${SHOTS}/06-call.png` });
 
   await alice.click('#call-end');
@@ -251,11 +255,9 @@ async function run() {
   });
 
   await alice.click('#call-audio');
-  await bob.waitForSelector('#call-modal:not([hidden])', { timeout: 10000 });
-  await bob.evaluate(() => {
-    const btn = [...document.querySelectorAll('.call-controls .btn')].find((b) => b.textContent === 'Accept');
-    if (btn) btn.click();
-  });
+  await bob.waitForSelector('#incoming-call:not([hidden])', { timeout: 10000 });
+  await bob.click('#incoming-accept');
+  await bob.waitForSelector('#call-modal:not([hidden])', { timeout: 8000 });
   await new Promise((r) => setTimeout(r, 2000));
   const voiceTracks = await tracksOn();
   check('a voice call starts with audio only', voiceTracks.includes('audio') && !voiceTracks.includes('video'),

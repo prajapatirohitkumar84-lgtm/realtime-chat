@@ -42,6 +42,10 @@ const els = {
   adminModal: $('admin-modal'), adminBody: $('admin-body'), adminClose: $('admin-close'),
   callAudio: $('call-audio'), callVideo: $('call-video'),
   callModal: $('call-modal'), callTitle: $('call-title'), callStatus: $('call-status'),
+  callTimer: $('call-timer'), callAvatar: $('call-avatar'),
+  incomingCall: $('incoming-call'), incomingName: $('incoming-name'),
+  incomingAvatar: $('incoming-avatar'), incomingKind: $('incoming-kind'),
+  incomingAccept: $('incoming-accept'), incomingDecline: $('incoming-decline'),
   callTiles: $('call-tiles'), callInvite: $('call-invite'), inviteList: $('invite-list'),
   callSound: $('call-sound'), callSinks: $('call-sinks'), callDiag: $('call-diag'),
   callMute: $('call-mute'), callCam: $('call-cam'), callEnd: $('call-end'),
@@ -1211,6 +1215,73 @@ function newPeer(peerId, video) {
 
 function setCallStatus(text) {
   els.callStatus.textContent = text;
+  if (text === 'Connected') {
+    stopRing();
+    startTimer();
+  } else if (/Could not connect|No audio/.test(text)) {
+    stopRing();
+  }
+}
+
+/* --- ringing tone, built with WebAudio so no audio file is needed --- */
+function ringBurst(ctx, kind) {
+  const now = ctx.currentTime;
+  const play = (freq, at, len) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.0001, now + at);
+    gain.gain.exponentialRampToValueAtTime(0.05, now + at + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + at + len);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now + at);
+    osc.stop(now + at + len + 0.02);
+  };
+  if (kind === 'incoming') {
+    play(520, 0, 0.3);
+    play(660, 0.4, 0.3);
+  } else {
+    play(440, 0, 0.9);
+  }
+}
+
+function startRing(kind) {
+  stopRing();
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    ringBurst(ctx, kind);
+    state.ring = {
+      ctx,
+      timer: setInterval(() => ringBurst(ctx, kind), kind === 'incoming' ? 1600 : 3200)
+    };
+  } catch { /* audio blocked until the user taps something */ }
+}
+
+function stopRing() {
+  if (!state.ring) return;
+  clearInterval(state.ring.timer);
+  try { state.ring.ctx.close(); } catch { /* ignore */ }
+  state.ring = null;
+}
+
+/* --- call duration, like a phone timer --- */
+function startTimer() {
+  stopTimer();
+  const started = Date.now();
+  if (els.callTimer) els.callTimer.textContent = '00:00';
+  state.timerId = setInterval(() => {
+    const secs = Math.floor((Date.now() - started) / 1000);
+    const mm = String(Math.floor(secs / 60)).padStart(2, '0');
+    const ss = String(secs % 60).padStart(2, '0');
+    if (els.callTimer) els.callTimer.textContent = `${mm}:${ss}`;
+  }, 1000);
+}
+
+function stopTimer() {
+  if (state.timerId) clearInterval(state.timerId);
+  state.timerId = null;
 }
 
 // Video elements are hidden until the modal opens, and a play() attempted while
@@ -1224,7 +1295,9 @@ function resumeVideos() {
 
 function showCallModal(title) {
   els.callTitle.textContent = title;
+  els.callAvatar.textContent = String(title || '?').slice(0, 1).toUpperCase();
   els.callModal.hidden = false;
+  els.incomingCall.hidden = true;
   updateRemoteHint();
   resumeVideos();
 }
@@ -1262,9 +1335,11 @@ async function startCall(video) {
     call.started = true;
     state.socket.emit('call:signal', { to: peerId, type: 'offer', data: offer });
 
-    showCallModal(video ? 'Video call' : 'Voice call');
-    setCallStatus('Ringing…');
-    els.callCam.textContent = video ? 'Camera off' : 'Camera on';
+    showCallModal((state.active && state.active.name) || (video ? 'Video call' : 'Voice call'));
+    setCallStatus(video ? 'Ringing… video call' : 'Ringing… voice call');
+    startRing('outgoing');
+    els.callCam.classList.toggle('off', video);
+    els.callCam.setAttribute('aria-label', video ? 'Turn camera off' : 'Turn camera on');
   } catch (err) {
     cleanupCall();
     alert('Could not access camera/microphone: ' + err.message);
@@ -1294,7 +1369,7 @@ async function acceptCall(incoming) {
     }
     state.pendingIce = [];
 
-    showCallModal(incoming.video ? 'Video call' : 'Voice call');
+    showCallModal(incoming.username || 'Call');
     setCallStatus('Connecting…');
     els.callCam.textContent = incoming.video ? 'Camera off' : 'Camera on';
   } catch (err) {
@@ -1315,6 +1390,10 @@ function cleanupCall() {
   els.localVideo.srcObject = null;
   els.remoteVideo.srcObject = null;
   els.callModal.hidden = true;
+  if (els.incomingCall) els.incomingCall.hidden = true;
+  if (els.callTimer) els.callTimer.textContent = '00:00';
+  stopRing();
+  stopTimer();
 }
 
 function endCall(notifyPeer = true) {
@@ -1380,28 +1459,29 @@ async function handleSignal(signal) {
 
 function showIncoming(incoming) {
   state.pendingIncoming = incoming;
-  showCallModal('Incoming call');
-  setCallStatus(`${incoming.username} is calling…`);
 
-  const controls = document.querySelector('.call-controls');
-  controls.innerHTML = '';
-  const accept = document.createElement('button');
-  accept.className = 'btn primary';
-  accept.textContent = 'Accept';
-  accept.addEventListener('click', () => {
-    controls.innerHTML = defaultControls();
-    bindControls();
-    acceptCall(state.pendingIncoming);
-  });
-  const decline = document.createElement('button');
-  decline.className = 'btn danger';
-  decline.textContent = 'Decline';
-  decline.addEventListener('click', () => {
+  els.incomingName.textContent = incoming.username || 'Someone';
+  els.incomingAvatar.textContent = String(incoming.username || '?').slice(0, 1).toUpperCase();
+  els.incomingKind.textContent = incoming.video ? 'Incoming video call…' : 'Incoming voice call…';
+  els.incomingCall.hidden = false;
+  startRing('incoming');
+}
+
+function acceptIncomingCall() {
+  const incoming = state.pendingIncoming;
+  els.incomingCall.hidden = true;
+  stopRing();
+  if (incoming) acceptCall(incoming);
+}
+
+function declineIncomingCall() {
+  const incoming = state.pendingIncoming;
+  els.incomingCall.hidden = true;
+  stopRing();
+  if (incoming && state.socket) {
     state.socket.emit('call:signal', { to: incoming.from, type: 'end', data: null });
-    state.pendingIncoming = null;
-    els.callModal.hidden = true;
-  });
-  controls.append(accept, decline);
+  }
+  state.pendingIncoming = null;
 }
 
 const DEFAULT_CONTROLS = `
@@ -1469,6 +1549,8 @@ function bindControls() {
   els.callEnd = $('call-end');
 
   els.callShare.addEventListener('click', () => toggleScreenShare());
+  els.incomingAccept.addEventListener('click', () => acceptIncomingCall());
+  els.incomingDecline.addEventListener('click', () => declineIncomingCall());
 
   els.callEnd.addEventListener('click', () => endCall());
   els.callMute.addEventListener('click', () => {
@@ -1477,7 +1559,8 @@ function bindControls() {
     if (!track) return;
     track.enabled = !track.enabled;
     state.call.muted = !track.enabled;
-    els.callMute.textContent = track.enabled ? 'Mute' : 'Unmute';
+    els.callMute.classList.toggle('off', !track.enabled);
+    els.callMute.setAttribute('aria-label', track.enabled ? 'Mute' : 'Unmute');
   });
   els.callCam.addEventListener('click', () => {
     if (!state.call || !state.call.stream) return;
@@ -1485,7 +1568,8 @@ function bindControls() {
     if (track) {
       track.enabled = !track.enabled;
       state.call.camOff = !track.enabled;
-      els.callCam.textContent = track.enabled ? 'Camera off' : 'Camera on';
+      els.callCam.classList.toggle('off', !track.enabled);
+      els.callCam.setAttribute('aria-label', track.enabled ? 'Turn camera off' : 'Turn camera on');
       return;
     }
     // No camera in the call yet — add one.
@@ -1499,7 +1583,8 @@ function bindControls() {
       state.call.pc.addTrack(videoTrack, state.call.stream);
       els.localVideo.srcObject = state.call.stream;
       els.localVideo.play().catch(() => {});
-      els.callCam.textContent = 'Camera off';
+      els.callCam.classList.remove('off');
+      els.callCam.setAttribute('aria-label', 'Turn camera off');
       setCallStatus('Turning camera on…');
     }).catch(() => alert('Camera not available.'));
   });
