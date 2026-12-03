@@ -105,12 +105,13 @@ async function run() {
     page.on('pageerror', (e) => console.log('PAGEERR', user, e.message));
     await page.evaluateOnNewDocument(MOCK);
     await page.goto(BASE, { waitUntil: 'networkidle2' });
-    await page.click('#tab-password');
-    await page.click('#auth-switch');
-    await page.type('#auth-username', user);
-    await page.type('#auth-password', 'password123');
-    await page.click('#auth-submit');
-    await page.waitForSelector('#app:not([hidden])');
+    const phone = '9876500' + (user === 'alice' ? '301' : '302');
+    await page.type('#phone-input', phone);
+    await page.click('#otp-send');
+    await page.waitForSelector('#otp-verify:not([hidden])', { timeout: 10000 });
+    await page.type('#name-input', user);
+    await page.click('#otp-verify');
+    await page.waitForSelector('#app:not([hidden])', { timeout: 10000 });
     return page;
   };
 

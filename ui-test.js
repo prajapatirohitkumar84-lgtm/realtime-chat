@@ -30,16 +30,15 @@ function startServer() {
   });
 }
 
-async function signUp(page, username, password) {
+async function signUp(page, name, phone) {
   await page.goto(BASE, { waitUntil: 'networkidle2' });
   await page.waitForSelector('#auth', { visible: true });
-  await page.click('#tab-password');
-  await page.waitForSelector('#auth-switch', { visible: true });
-  await page.click('#auth-switch');
-  await page.type('#auth-username', username);
-  await page.type('#auth-password', password);
-  await page.click('#auth-submit');
-  await page.waitForSelector('#app:not([hidden])', { timeout: 8000 });
+  await page.type('#phone-input', phone);
+  await page.click('#otp-send');
+  await page.waitForSelector('#otp-verify:not([hidden])', { timeout: 10000 });
+  await page.type('#name-input', name);
+  await page.click('#otp-verify');
+  await page.waitForSelector('#app:not([hidden])', { timeout: 10000 });
 }
 
 async function sendMessage(page, text) {
@@ -96,7 +95,7 @@ async function run() {
     await alice.$eval('#pane-password', (el) => el.hidden));
   await alice.screenshot({ path: `${SHOTS}/01-login.png` });
 
-  await signUp(alice, 'alice', 'correct-horse');
+  await signUp(alice, 'alice', '9876500101');
   check('alice lands in the app after signup', await alice.$eval('#app', (el) => !el.hidden));
   check('sidebar shows her username', (await alice.$eval('#me-name', (e) => e.textContent)) === 'alice');
   check('the app opens on the Chat section', (await alice.$eval('#panel-title', (e) => e.textContent)) === 'Chat');
@@ -105,7 +104,7 @@ async function run() {
     (await alice.$eval('#panel-body', (e) => e.innerText)).toLowerCase().includes('direct messages'));
   check('build stamp is visible', /^v\d/.test(await alice.$eval('#build', (e) => e.textContent)));
 
-  await signUp(bob, 'bob', 'hunter2hunter2');
+  await signUp(bob, 'bob', '9876500102');
   check('bob signs up in a separate browser session', (await bob.$eval('#me-name', (e) => e.textContent)) === 'bob');
 
   console.log('\n-- live messaging --');

@@ -22,7 +22,7 @@ const { Server } = require('socket.io');
 const { db, UPLOAD_DIR, ADMIN_USERNAME } = require('./db');
 
 const PORT = Number(process.env.PORT) || 3000;
-const BUILD = 'v6.0 · 2026-12-03';
+const BUILD = 'v6.1 · 2026-12-03';
 const SESSION_COOKIE = 'chat_sid';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_BODY = 2000;
@@ -64,7 +64,7 @@ const q = {
 
   insertSession: db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)'),
   sessionUser: db.prepare(
-    'SELECT u.id, u.username, u.role, u.banned, u.read_receipts FROM sessions s JOIN users u ON u.id = s.user_id ' +
+    'SELECT u.id, u.username, u.display_name, u.role, u.banned, u.read_receipts FROM sessions s JOIN users u ON u.id = s.user_id ' +
     "WHERE s.token = ? AND s.expires_at > datetime('now')"
   ),
   deleteSession: db.prepare('DELETE FROM sessions WHERE token = ?'),
@@ -109,7 +109,7 @@ const q = {
   countMessages: db.prepare('SELECT COUNT(*) AS n FROM messages'),
   messagesToday: db.prepare("SELECT COUNT(*) AS n FROM messages WHERE created_at >= date('now')"),
   topUsers: db.prepare(
-    'SELECT u.username, COUNT(*) AS messages FROM messages m JOIN users u ON u.id = m.user_id ' +
+    'SELECT u.username, u.display_name, COUNT(*) AS messages FROM messages m JOIN users u ON u.id = m.user_id ' +
     'GROUP BY m.user_id ORDER BY messages DESC LIMIT 5'
   ),
   search: db.prepare(
@@ -407,6 +407,11 @@ app.post('/api/auth/otp/verify', (req, res) => {
  * auth routes
  * ------------------------------------------------------------------ */
 app.post('/api/register', (req, res) => {
+  // Accounts are created with a mobile number and an OTP. This older endpoint
+  // stays only for local testing, behind an explicit flag.
+  if (process.env.ALLOW_PASSWORD_SIGNUP !== '1') {
+    return res.status(403).json({ error: 'Accounts are created with a mobile number. Use the Mobile tab.' });
+  }
   if (tooManyAttempts(req.ip)) return res.status(429).json({ error: 'Too many attempts. Wait a minute.' });
 
   const username = cleanUsername(req.body?.username);
@@ -482,6 +487,7 @@ app.get('/api/bootstrap', (req, res) => {
     user: {
       id: user.id,
       username: user.username,
+      name: user.display_name || user.username,
       role: user.role,
       readReceipts: !!user.read_receipts
     },
@@ -491,7 +497,13 @@ app.get('/api/bootstrap', (req, res) => {
     dms: dmListFor(user.id),
     users: q.allUsers.all()
       .filter((u) => u.id !== user.id)
-      .map((u) => ({ id: u.id, username: u.username, role: u.role, banned: !!u.banned }))
+      .map((u) => ({
+        id: u.id,
+        username: u.username,
+        name: u.display_name || u.username,
+        role: u.role,
+        banned: !!u.banned
+      }))
   });
 });
 
@@ -505,6 +517,7 @@ function dmListFor(userId) {
     return {
       id: room.id,
       username: other ? other.username : 'deleted user',
+      name: other ? (other.display_name || other.username) : 'deleted user',
       otherId: other ? other.id : null,
       lastMessage: last ? (last.kind === 'text' ? last.body : last.kind === 'image' ? '📷 Photo' : '📎 File') : null,
       lastAt: last ? last.created_at : null,
@@ -560,7 +573,13 @@ app.get('/api/users', requireAuth, (req, res) => {
   res.json({
     users: q.allUsers.all()
       .filter((u) => u.id !== req.user.id)
-      .map((u) => ({ id: u.id, username: u.username, role: u.role, banned: !!u.banned }))
+      .map((u) => ({
+        id: u.id,
+        username: u.username,
+        name: u.display_name || u.username,
+        role: u.role,
+        banned: !!u.banned
+      }))
   });
 });
 
@@ -592,7 +611,14 @@ app.post('/api/dm', requireAuth, (req, res) => {
     otherLastRead: 0
   });
 
-  res.json({ room: { id: room.id, username: other.username, otherId: other.id } });
+  res.json({
+    room: {
+      id: room.id,
+      username: other.username,
+      name: other.display_name || other.username,
+      otherId: other.id
+    }
+  });
 });
 
 /* ------------------------------------------------------------------ *
@@ -840,7 +866,11 @@ app.get('/api/admin/overview', requireAdmin, (req, res) => {
     files: files.n,
     fileBytes: files.bytes,
     topUsers: q.topUsers.all(),
-    usersList: q.allUsers.all().map((u) => ({ ...u, banned: !!u.banned }))
+    usersList: q.allUsers.all().map((u) => ({
+      ...u,
+      name: u.display_name || u.username,
+      banned: !!u.banned
+    }))
   });
 });
 
@@ -966,7 +996,7 @@ const online = new Map(); // userId -> { username, sockets: Set }
 const callRooms = new Map(); // callId -> { participants: Set<number>, kind, startedAt }
 
 function presenceList() {
-  return [...online.entries()].map(([id, v]) => ({ id, username: v.username }));
+  return [...online.entries()].map(([id, v]) => ({ id, username: v.username, name: v.name || v.username }));
 }
 
 function broadcastPresence() {
@@ -986,7 +1016,11 @@ io.use((socket, next) => {
 io.on('connection', (socket) => {
   const user = socket.data.user;
 
-  const entry = online.get(user.id) || { username: user.username, sockets: new Set() };
+  const entry = online.get(user.id) || {
+    username: user.username,
+    name: user.display_name || user.username,
+    sockets: new Set()
+  };
   entry.sockets.add(socket.id);
   online.set(user.id, entry);
 
@@ -1144,7 +1178,7 @@ io.on('connection', (socket) => {
 
     io.to(`user:${to}`).emit('call:signal', {
       from: user.id,
-      username: user.username,
+      username: user.display_name || user.username,
       type,
       callId: payload?.callId ? String(payload.callId).slice(0, 64) : null,
       data: payload?.data ?? null

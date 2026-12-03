@@ -2,7 +2,7 @@
 
 // Must match the server's BUILD stamp. The footer shows the server's version, so
 // without this a cached bundle can claim to be new while running old code.
-const CLIENT_BUILD = 'v6.0';
+const CLIENT_BUILD = 'v6.1';
 
 /* ------------------------------------------------------------------ *
  * state
@@ -90,14 +90,10 @@ async function api(path, options = {}) {
 /* ------------------------------------------------------------------ *
  * auth screen
  * ------------------------------------------------------------------ */
-function setAuthMode(mode) {
-  state.authMode = mode;
-  const isLogin = mode === 'login';
-  els.authSub.textContent = isLogin ? 'Sign in to your account' : 'Create your account';
-  els.authSubmit.textContent = isLogin ? 'Sign in' : 'Create account';
-  els.authSwitchText.textContent = isLogin ? 'New here?' : 'Already have an account?';
-  els.authSwitch.textContent = isLogin ? 'Create an account' : 'Sign in';
-  els.authPass.autocomplete = isLogin ? 'current-password' : 'new-password';
+function setAuthMode() {
+  // Password sign-in only: accounts are created with a mobile number.
+  els.authSub.textContent = 'Sign in with your username';
+  els.authSubmit.textContent = 'Sign in';
   els.authError.hidden = true;
 }
 
@@ -197,9 +193,7 @@ els.otpInput.addEventListener('keydown', (event) => {
   }
 });
 
-els.authSwitch.addEventListener('click', () => {
-  setAuthMode(state.authMode === 'login' ? 'register' : 'login');
-});
+
 
 els.authForm.addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -211,7 +205,7 @@ els.authForm.addEventListener('submit', async (event) => {
       username: els.authUser.value.trim(),
       password: els.authPass.value
     });
-    await api(state.authMode === 'login' ? '/api/login' : '/api/register', { method: 'POST', body });
+    await api('/api/login', { method: 'POST', body });
     els.authPass.value = '';
     await enterApp();
   } catch (err) {
@@ -246,11 +240,11 @@ async function enterApp() {
   state.dms = data.dms;
   state.users = data.users;
 
-  els.meName.textContent = data.user.username;
-  els.meAvatar.textContent = data.user.username.slice(0, 1);
+  els.meName.textContent = data.user.name || data.user.username;
+  els.meAvatar.textContent = String(data.user.name || data.user.username).slice(0, 1);
   els.build.textContent = data.build;
   els.meRole.textContent = data.user.role === 'admin' ? 'Admin' : 'Member';
-  els.profileBtn.textContent = data.user.username.slice(0, 1);
+  els.profileBtn.textContent = String(data.user.name || data.user.username).slice(0, 1);
   state.readReceipts = data.user.readReceipts !== false;
   paintReceiptsButton();
   els.adminBtn.hidden = data.user.role !== 'admin';
@@ -269,7 +263,7 @@ async function enterApp() {
   // Land on the newest chat, the way a messaging app does.
   if (state.dms.length) {
     const dm = state.dms[0];
-    openRoom({ id: dm.id, kind: 'dm', name: dm.username, otherId: dm.otherId });
+    openRoom({ id: dm.id, kind: 'dm', name: dm.name || dm.username, otherId: dm.otherId });
   } else if (state.rooms[0]) {
     openRoom({ id: state.rooms[0].id, kind: 'room', name: state.rooms[0].name });
   }
@@ -366,7 +360,7 @@ function renderChatPanel(body) {
 
     const avatar = document.createElement('span');
     avatar.className = 'room-avatar';
-    avatar.textContent = dm.username.slice(0, 1);
+    avatar.textContent = String(dm.name || dm.username).slice(0, 1);
 
     const dot = document.createElement('span');
     dot.className = 'presence-dot' + (isOnline(dm.otherId) ? ' online' : '');
@@ -378,7 +372,7 @@ function renderChatPanel(body) {
 
     const label = document.createElement('span');
     label.className = 'label';
-    label.textContent = dm.username;
+    label.textContent = dm.name || dm.username;
 
     const sub = document.createElement('span');
     sub.className = 'room-sub';
@@ -387,7 +381,7 @@ function renderChatPanel(body) {
     text.append(label, sub);
     li.append(avatar, text);
     li.addEventListener('click', () => openRoom({
-      id: dm.id, kind: 'dm', name: dm.username, otherId: dm.otherId
+      id: dm.id, kind: 'dm', name: dm.name || dm.username, otherId: dm.otherId
     }));
     dmList.append(li);
   }
@@ -578,7 +572,7 @@ function renderFilesPanel(body) {
 async function openRoomById(roomId) {
   const dm = state.dms.find((d) => d.id === roomId);
   if (dm) {
-    openRoom({ id: dm.id, kind: 'dm', name: dm.username, otherId: dm.otherId });
+    openRoom({ id: dm.id, kind: 'dm', name: dm.name || dm.username, otherId: dm.otherId });
     return;
   }
   const room = state.rooms.find((r) => r.id === roomId);
@@ -590,13 +584,22 @@ async function openDmWith(peerId, peerName) {
     const data = await api('/api/dm', { method: 'POST', body: JSON.stringify({ username: peerName }) });
     if (!state.dms.some((d) => d.id === data.room.id)) {
       state.dms.unshift({
-        id: data.room.id, username: data.room.username, otherId: data.room.otherId,
-        lastMessage: null, otherLastRead: 0
+        id: data.room.id,
+        username: data.room.username,
+        name: data.room.name || data.room.username,
+        otherId: data.room.otherId,
+        lastMessage: null,
+        otherLastRead: 0
       });
     }
     if (state.socket) state.socket.emit('dm:open');
     renderSidebar();
-    openRoom({ id: data.room.id, kind: 'dm', name: data.room.username, otherId: data.room.otherId });
+    openRoom({
+      id: data.room.id,
+      kind: 'dm',
+      name: data.room.name || data.room.username,
+      otherId: data.room.otherId
+    });
   } catch (err) {
     alert(err.message);
   }
@@ -637,7 +640,7 @@ function renderOnline() {
 
       const label = document.createElement('span');
       label.className = 'label';
-      label.textContent = person.username + (state.me && person.id === state.me.id ? ' (you)' : '');
+      label.textContent = (person.name || person.username) + (state.me && person.id === state.me.id ? ' (you)' : '');
 
       li.append(dot, label);
       list.append(li);
@@ -678,7 +681,7 @@ function renderUserPicker() {
 
     const name = document.createElement('span');
     name.className = 'label';
-    name.textContent = '@' + user.username + (user.banned ? ' (suspended)' : '') +
+    name.textContent = '@' + (user.name || user.username) + (user.banned ? ' (suspended)' : '') +
       (isOnline(user.id) ? ' · online' : ' · offline');
 
     li.append(dot, name);
@@ -1127,7 +1130,7 @@ els.search.addEventListener('input', () => {
         li.append(room, text);
         li.addEventListener('click', () => {
           const dm = state.dms.find((d) => d.id === hit.roomId);
-          if (dm) openRoom({ id: dm.id, kind: 'dm', name: dm.username, otherId: dm.otherId });
+          if (dm) openRoom({ id: dm.id, kind: 'dm', name: dm.name || dm.username, otherId: dm.otherId });
           else {
             const r = state.rooms.find((x) => x.id === hit.roomId);
             if (r) openRoom({ id: r.id, kind: 'room', name: r.name });
@@ -1197,7 +1200,8 @@ function renderAdmin(data) {
 
     const name = document.createElement('span');
     name.className = 'admin-name';
-    name.textContent = user.username + (user.role === 'admin' ? ' · admin' : '') + (user.banned ? ' · suspended' : '');
+    name.textContent = (user.name || user.username) +
+      (user.role === 'admin' ? ' · admin' : '') + (user.banned ? ' · suspended' : '');
 
     const actions = document.createElement('span');
     actions.className = 'admin-actions';
@@ -1241,7 +1245,7 @@ function renderAdmin(data) {
       row.className = 'admin-row';
       const name = document.createElement('span');
       name.className = 'admin-name';
-      name.textContent = t.username;
+      name.textContent = t.display_name || t.username;
       const count = document.createElement('span');
       count.className = 'muted';
       count.textContent = `${t.messages} messages`;

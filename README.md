@@ -6,8 +6,9 @@ One Node process, one SQLite file, no external services to sign up for.
 
 ## What it does
 
-- **Accounts** — sign in with a **mobile number and a one-time code**, or with the
-  older username and password (second tab). OTPs are hashed, valid 5 minutes, five
+- **Accounts** — a new account needs a **mobile number and a one-time code**; there
+  is no way to register without one. The second tab only signs in existing
+  username/password accounts. OTPs are hashed, valid 5 minutes, five
   attempts, one request per minute per number. Sessions are random tokens in an
   HttpOnly cookie, valid 30 days.
 - **Channels** — three starter channels (`#general`, `#random`, `#help`) and a `+`

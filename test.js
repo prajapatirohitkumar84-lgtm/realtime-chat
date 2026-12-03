@@ -19,7 +19,7 @@ function startServer(extraEnv = {}) {
   return new Promise((resolve, reject) => {
     const proc = spawn(process.execPath, ['server.js'], {
       cwd: __dirname,
-      env: { ...process.env, PORT: String(PORT), DATABASE_PATH: DB, ...extraEnv },
+      env: { ...process.env, PORT: String(PORT), DATABASE_PATH: DB, ALLOW_PASSWORD_SIGNUP: '1', ...extraEnv },
       stdio: ['ignore', 'pipe', 'pipe']
     });
     let out = '';
@@ -514,11 +514,16 @@ async function run() {
   sockA2.disconnect(); sockB.disconnect(); sockB2.disconnect(); carolSock.disconnect();
   await stopServer(server);
   server = await startServer({
+    ALLOW_PASSWORD_SIGNUP: '0',
     ADMIN_USERNAME: 'carol',
     TURN_URL: 'turn:relay.test:3478',
     TURN_USERNAME: 'relayuser',
     TURN_CREDENTIAL: 'relaypass'
   });
+  const closedSignup = await post('/api/register', { username: 'sneaky', password: 'password123' });
+  check('password signup is closed once the flag is off (403)', closedSignup.status === 403,
+    JSON.stringify(closedSignup.json));
+
   const carolBoot = await post('/api/login', { username: 'carol', password: 'hunter2hunter2' });
   check('ADMIN_USERNAME decides who is admin on boot',
     carolBoot.json && carolBoot.json.user && carolBoot.json.user.role === 'admin',
