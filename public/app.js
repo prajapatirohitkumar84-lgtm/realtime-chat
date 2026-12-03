@@ -2,7 +2,7 @@
 
 // Must match the server's BUILD stamp. The footer shows the server's version, so
 // without this a cached bundle can claim to be new while running old code.
-const CLIENT_BUILD = 'v5.2';
+const CLIENT_BUILD = 'v5.3';
 
 /* ------------------------------------------------------------------ *
  * state

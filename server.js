@@ -22,7 +22,7 @@ const { Server } = require('socket.io');
 const { db, UPLOAD_DIR, ADMIN_USERNAME } = require('./db');
 
 const PORT = Number(process.env.PORT) || 3000;
-const BUILD = 'v5.2 · 2026-12-03';
+const BUILD = 'v5.3 · 2026-12-03';
 const SESSION_COOKIE = 'chat_sid';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_BODY = 2000;
@@ -593,9 +593,13 @@ const TURN_CREDENTIAL = (process.env.TURN_CREDENTIAL || '').trim();
 // DISABLE_PUBLIC_TURN=1 to switch it off.
 const PUBLIC_TURN = {
   urls: [
+    // UDP first, then TCP/TLS on 443 for networks that block UDP entirely.
     'turn:openrelay.metered.ca:80',
+    'turn:openrelay.metered.ca:3478',
     'turn:openrelay.metered.ca:443',
-    'turns:openrelay.metered.ca:443'
+    'turn:openrelay.metered.ca:443?transport=tcp',
+    'turns:openrelay.metered.ca:443',
+    'turns:openrelay.metered.ca:443?transport=tcp'
   ],
   username: 'openrelayproject',
   credential: 'openrelayproject'
