@@ -2,7 +2,7 @@
 
 // Must match the server's BUILD stamp. The footer shows the server's version, so
 // without this a cached bundle can claim to be new while running old code.
-const CLIENT_BUILD = 'v5.3';
+const CLIENT_BUILD = 'v5.4';
 
 /* ------------------------------------------------------------------ *
  * state
@@ -1184,16 +1184,6 @@ function newPeer(peerId, video) {
     setCallStatus('No audio yet — this network may be blocking the call.');
   }, 15000);
 
-  pc.onconnectionstatechange = () => {
-    if (pc.connectionState === 'connected') {
-      call.mediaLive = true;
-      clearTimeout(call.watchdog);
-      setCallStatus('Connected');
-    } else if (pc.connectionState === 'failed') {
-      setCallStatus('Could not connect — network is blocking the call');
-    }
-  };
-
   pc.onicecandidate = (event) => {
     if (event.candidate) {
       state.socket.emit('call:signal', { to: peerId, type: 'ice', data: event.candidate });
@@ -1210,10 +1200,30 @@ function newPeer(peerId, video) {
   };
 
   pc.onconnectionstatechange = () => {
-    if (['failed', 'disconnected', 'closed'].includes(pc.connectionState)) {
-      setCallStatus(pc.connectionState === 'failed' ? 'Connection failed' : 'Call ended');
-      if (pc.connectionState === 'failed') setTimeout(endCall, 1500);
+    if (pc.connectionState === 'connected') {
+      call.mediaLive = true;
+      clearTimeout(call.watchdog);
+      setCallStatus('Connected');
+      return;
     }
+
+    if (pc.connectionState === 'failed') {
+      // One retry with fresh ICE before hanging up: this rescues calls where the
+      // first attempt picked a path the network then dropped.
+      if (!call.iceRestarted) {
+        call.iceRestarted = true;
+        try {
+          pc.restartIce();
+          setCallStatus('Retrying connection…');
+          return;
+        } catch { /* fall through and report the failure */ }
+      }
+      setCallStatus('Could not connect — network is blocking the call');
+      setTimeout(() => { if (state.call === call) endCall(); }, 2000);
+      return;
+    }
+
+    if (pc.connectionState === 'disconnected') setCallStatus('Reconnecting…');
   };
 
   return call;
@@ -1436,7 +1446,15 @@ async function handleSignal(signal) {
     if (!state.call) return;
     try {
       await state.call.pc.setRemoteDescription(new RTCSessionDescription(signal.data));
-      setCallStatus('Connected');
+
+      // Candidates parked before the answer are the only way the two browsers
+      // find each other. Without this, one side connects and the other sits on
+      // "Connecting" until ICE gives up and the call drops.
+      for (const candidate of state.pendingIce) {
+        try { await state.call.pc.addIceCandidate(candidate); } catch { /* ignore */ }
+      }
+      state.pendingIce = [];
+      setCallStatus('Connecting…');
     } catch { setCallStatus('Could not connect'); }
     return;
   }
