@@ -22,7 +22,7 @@ const { Server } = require('socket.io');
 const { db, UPLOAD_DIR, ADMIN_USERNAME } = require('./db');
 
 const PORT = Number(process.env.PORT) || 3000;
-const BUILD = 'v4.3 · 2026-12-02';
+const BUILD = 'v4.4 · 2026-12-03';
 const SESSION_COOKIE = 'chat_sid';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_BODY = 2000;
@@ -578,14 +578,33 @@ const TURN_URL = (process.env.TURN_URL || '').trim();
 const TURN_USERNAME = (process.env.TURN_USERNAME || '').trim();
 const TURN_CREDENTIAL = (process.env.TURN_CREDENTIAL || '').trim();
 
+// Public test relay from Metered's Open Relay Project. It is what makes calls
+// work between two different networks (laptop on WiFi, phone on mobile data)
+// out of the box. Media stays DTLS-encrypted between the two browsers; the relay
+// only forwards packets it cannot read. Set TURN_URL for your own relay, or
+// DISABLE_PUBLIC_TURN=1 to switch it off.
+const PUBLIC_TURN = {
+  urls: [
+    'turn:openrelay.metered.ca:80',
+    'turn:openrelay.metered.ca:443',
+    'turns:openrelay.metered.ca:443'
+  ],
+  username: 'openrelayproject',
+  credential: 'openrelayproject'
+};
+
 function iceServers() {
   const servers = [{ urls: 'stun:stun.l.google.com:19302' }];
+
   if (TURN_URL) {
     const entry = { urls: TURN_URL.split(',').map((u) => u.trim()).filter(Boolean) };
     if (TURN_USERNAME) entry.username = TURN_USERNAME;
     if (TURN_CREDENTIAL) entry.credential = TURN_CREDENTIAL;
     servers.push(entry);
+  } else if (process.env.DISABLE_PUBLIC_TURN !== '1') {
+    servers.push(PUBLIC_TURN);
   }
+
   return servers;
 }
 

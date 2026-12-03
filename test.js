@@ -137,6 +137,9 @@ async function run() {
   check('bootstrap hands the browser its ICE servers',
     Array.isArray(boot.json.rtc.iceServers) && boot.json.rtc.iceServers.length >= 1,
     JSON.stringify(boot.json.rtc));
+  check('a relay is included by default, so different networks can connect',
+    boot.json.rtc.iceServers.some((srv) => String(srv.urls).includes('turn:')),
+    JSON.stringify(boot.json.rtc.iceServers));
 
   console.log('\n-- rooms + realtime --');
   const room = await post('/api/rooms', { name: 'design' }, login.cookie);

@@ -1168,6 +1168,22 @@ function newPeer(peerId, video) {
     }
   }, 15000);
 
+  // If no media arrives, say so instead of showing a green Connected.
+  call.watchdog = setTimeout(() => {
+    if (state.call !== call || call.mediaLive) return;
+    setCallStatus('No audio yet — this network may be blocking the call.');
+  }, 15000);
+
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'connected') {
+      call.mediaLive = true;
+      clearTimeout(call.watchdog);
+      setCallStatus('Connected');
+    } else if (pc.connectionState === 'failed') {
+      setCallStatus('Could not connect — network is blocking the call');
+    }
+  };
+
   pc.onicecandidate = (event) => {
     if (event.candidate) {
       state.socket.emit('call:signal', { to: peerId, type: 'ice', data: event.candidate });
