@@ -134,6 +134,9 @@ async function run() {
 
   const boot = await get('/api/bootstrap', login.cookie);
   check('bootstrap seeds #general', boot.json.rooms.some((r) => r.name === 'general'));
+
+  const checkPage = await fetch(`${BASE}/check.html`);
+  check('the call self-check page is served', checkPage.status === 200, String(checkPage.status));
   check('bootstrap hands the browser its ICE servers',
     Array.isArray(boot.json.rtc.iceServers) && boot.json.rtc.iceServers.length >= 1,
     JSON.stringify(boot.json.rtc));

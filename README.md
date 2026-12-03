@@ -223,6 +223,20 @@ is possible, but it is a separate project — not a switch to flip.
 - Sessions are stored in the database, so signing out on one device leaves other
   devices signed in.
 
+## Checking a call problem from the user's side
+
+Open `https://your-site/check.html` in the browser that is failing. It checks, on
+that device and network, in about ten seconds:
+
+- microphone permission and device
+- whether the server has a relay configured
+- whether a direct connection (STUN) is allowed
+- whether the relay is reachable
+
+It then says plainly what will happen: calls work, calls work only on the same
+network, or calls will connect and stay silent until a TURN server is added. This
+is the fastest way to tell a microphone problem from a network problem.
+
 ## Why the browser never runs an old bundle
 
 The build stamp comes from the API, so a cached `app.js` shows a new version
