@@ -69,6 +69,19 @@ One Node process, one SQLite file, no external services to sign up for.
   join prompt and connect to everyone already on the call (a peer-to-peer mesh, so
   each person sends their media to each other person). Best with 3-4 people.
 
+## Presenting it (no network needed)
+
+Calls are peer to peer, so the safest demo is one machine and two browser
+windows — no WiFi, no NAT, nothing to go wrong.
+
+- **Windows:** double-click `start-demo.bat`. It installs once, starts the server
+  and opens a normal window plus an incognito one.
+- **macOS / Linux:** run `./start-demo.sh` and open `http://localhost:3000` in a
+  normal window and in a private window.
+
+Make one account in each window, open a direct message, press Video, and accept.
+The call connects over the loopback interface.
+
 ## Run it locally
 
 Needs **Node.js 22 or newer** (`node -v` to check). The SQLite driver is N-API,
