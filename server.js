@@ -22,7 +22,7 @@ const { Server } = require('socket.io');
 const { db, UPLOAD_DIR, ADMIN_USERNAME } = require('./db');
 
 const PORT = Number(process.env.PORT) || 3000;
-const BUILD = 'v5.4 · 2026-12-03';
+const BUILD = 'v6.0 · 2026-12-03';
 const SESSION_COOKIE = 'chat_sid';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_BODY = 2000;
@@ -47,12 +47,19 @@ app.use(express.static(path.join(__dirname, 'public'), {
  * ------------------------------------------------------------------ */
 const q = {
   userByName: db.prepare('SELECT * FROM users WHERE username = ?'),
-  userById: db.prepare('SELECT id, username, role, banned, created_at FROM users WHERE id = ?'),
-  allUsers: db.prepare('SELECT id, username, role, banned FROM users ORDER BY username'),
+  userById: db.prepare('SELECT id, username, display_name, phone, role, banned, created_at FROM users WHERE id = ?'),
+  allUsers: db.prepare('SELECT id, username, display_name, phone, role, banned FROM users ORDER BY username'),
   insertUser: db.prepare('INSERT INTO users (username, password_hash) VALUES (?, ?)'),
   setBanned: db.prepare('UPDATE users SET banned = ? WHERE id = ?'),
   setRole: db.prepare('UPDATE users SET role = ? WHERE id = ?'),
   countUsers: db.prepare('SELECT COUNT(*) AS n FROM users'),
+  userByPhone: db.prepare('SELECT * FROM users WHERE phone = ?'),
+  insertPhoneUser: db.prepare('INSERT INTO users (username, display_name, phone, password_hash) VALUES (?, ?, ?, ?)'),
+  insertOtp: db.prepare('INSERT INTO otps (phone, code_hash, expires_at) VALUES (?, ?, ?)'),
+  latestOtp: db.prepare('SELECT * FROM otps WHERE phone = ? ORDER BY id DESC LIMIT 1'),
+  bumpOtpAttempt: db.prepare('UPDATE otps SET attempts = attempts + 1 WHERE id = ?'),
+  deleteOtp: db.prepare('DELETE FROM otps WHERE id = ?'),
+  recentOtp: db.prepare("SELECT id FROM otps WHERE phone = ? AND created_at > datetime('now', '-60 seconds') LIMIT 1"),
   countAdmins: db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'"),
 
   insertSession: db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)'),
@@ -278,6 +285,125 @@ function tooManyAttempts(ip) {
 }
 
 /* ------------------------------------------------------------------ *
+ * phone + OTP login
+ * ------------------------------------------------------------------ */
+function normalizePhone(value) {
+  const digits = String(value || '').replace(/\D/g, '');
+  if (digits.length === 10) return '+91' + digits;
+  if (digits.length === 12 && digits.startsWith('91')) return '+' + digits;
+  if (digits.length > 10 && digits.length <= 15) return '+' + digits;
+  return null;
+}
+
+async function sendOtpSms(phone, code) {
+  const text = `Your Chat verification code is ${code}. It expires in 5 minutes.`;
+
+  if (process.env.MSG91_AUTH_KEY && process.env.MSG91_TEMPLATE_ID) {
+    const res = await fetch('https://control.msg91.com/api/v5/flow/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', authkey: process.env.MSG91_AUTH_KEY },
+      body: JSON.stringify({
+        template_id: process.env.MSG91_TEMPLATE_ID,
+        recipients: [{ mobiles: phone.replace('+', ''), OTP: code }]
+      })
+    });
+    if (!res.ok) throw new Error(`MSG91 ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    return 'msg91';
+  }
+
+  if (process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_FROM) {
+    const sid = process.env.TWILIO_ACCOUNT_SID;
+    const body = new URLSearchParams({ To: phone, From: process.env.TWILIO_FROM, Body: text });
+    const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Basic ' + Buffer.from(`${sid}:${process.env.TWILIO_AUTH_TOKEN}`).toString('base64'),
+        'Content-Type': 'application/x-www-form-urlencoded'
+      },
+      body
+    });
+    if (!res.ok) throw new Error(`Twilio ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    return 'twilio';
+  }
+
+  // No provider configured: the code is returned to the page so the app can be
+  // used and tested. Set a provider before going live.
+  return 'dev';
+}
+
+app.post('/api/auth/otp/request', async (req, res) => {
+  if (tooManyAttempts(req.ip)) return res.status(429).json({ error: 'Too many attempts. Wait a minute.' });
+
+  const phone = normalizePhone(req.body?.phone);
+  if (!phone) return res.status(400).json({ error: 'Enter a valid mobile number with country code.' });
+  if (q.recentOtp.get(phone)) {
+    return res.status(429).json({ error: 'A code was just sent. Wait a minute before asking again.' });
+  }
+
+  const code = String(Math.floor(100000 + Math.random() * 900000));
+  const expires = new Date(Date.now() + 5 * 60 * 1000).toISOString().slice(0, 19).replace('T', ' ');
+  q.insertOtp.run(phone, bcrypt.hashSync(code, 8), expires);
+
+  let channel = 'dev';
+  try {
+    channel = await sendOtpSms(phone, code);
+  } catch (err) {
+    console.error('OTP send failed:', err.message);
+    return res.status(502).json({ error: 'Could not send the SMS: ' + err.message });
+  }
+
+  console.log(`OTP for ${phone} sent via ${channel}`);
+  res.json({
+    ok: true,
+    channel,
+    expiresInSeconds: 300,
+    ...(channel === 'dev' ? { devCode: code } : {})
+  });
+});
+
+app.post('/api/auth/otp/verify', (req, res) => {
+  if (tooManyAttempts(req.ip)) return res.status(429).json({ error: 'Too many attempts. Wait a minute.' });
+
+  const phone = normalizePhone(req.body?.phone);
+  const code = String(req.body?.code || '').replace(/\D/g, '');
+  if (!phone) return res.status(400).json({ error: 'Enter a valid mobile number.' });
+  if (code.length !== 6) return res.status(400).json({ error: 'Enter the 6-digit code.' });
+
+  const row = q.latestOtp.get(phone);
+  if (!row) return res.status(400).json({ error: 'Request a code first.' });
+  if (row.attempts >= 5) return res.status(429).json({ error: 'Too many wrong codes. Request a new one.' });
+  if (new Date(row.expires_at.replace(' ', 'T') + 'Z') < new Date()) {
+    return res.status(400).json({ error: 'That code has expired. Request a new one.' });
+  }
+  if (!bcrypt.compareSync(code, row.code_hash)) {
+    q.bumpOtpAttempt.run(row.id);
+    return res.status(401).json({ error: 'Wrong code.' });
+  }
+  q.deleteOtp.run(row.id);
+
+  let user = q.userByPhone.get(phone);
+  if (!user) {
+    const name = (typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 40) : '') ||
+      'User ' + phone.slice(-4);
+    const info = q.insertPhoneUser.run(phone, name, phone, 'otp-only');
+    const userId = Number(info.lastInsertRowid);
+    if (q.countUsers.get().n === 1) q.setRole.run('admin', userId);
+    user = q.userById.get(userId);
+  }
+
+  const token = startSession(user.id);
+  setSessionCookie(req, res, token);
+  res.json({
+    user: {
+      id: user.id,
+      username: user.username,
+      name: user.display_name || user.username,
+      role: user.role
+    }
+  });
+});
+
+/* ------------------------------------------------------------------ *
  * auth routes
  * ------------------------------------------------------------------ */
 app.post('/api/register', (req, res) => {
@@ -440,7 +566,8 @@ app.get('/api/users', requireAuth, (req, res) => {
 
 app.post('/api/dm', requireAuth, (req, res) => {
   const username = cleanUsername(req.body?.username);
-  const other = q.userByName.get(username);
+  const phone = normalizePhone(req.body?.phone);
+  const other = phone ? q.userByPhone.get(phone) : q.userByName.get(username);
   if (!other) return res.status(404).json({ error: 'No such user.' });
   if (other.id === req.user.id) return res.status(400).json({ error: 'You cannot DM yourself.' });
 
@@ -565,7 +692,19 @@ app.get('/api/search', requireAuth, (req, res) => {
     `${req.user.id}:%`,
     `%:${req.user.id}`
   );
+  const like = `%${escapeLike(term)}%`;
+  const people = db.prepare(
+    "SELECT id, username, display_name, phone FROM users WHERE id != ? AND (" +
+    "username LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\' OR phone LIKE ? ESCAPE '\\') " +
+    'ORDER BY display_name, username LIMIT 10'
+  ).all(req.user.id, like, like, like);
+
   res.json({
+    people: people.map((p) => ({
+      id: p.id,
+      name: p.display_name || p.username,
+      username: p.username
+    })),
     results: rows.map((r) => ({
       id: r.id,
       roomId: r.room_id,

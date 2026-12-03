@@ -1141,6 +1141,8 @@ button { font: inherit; cursor: pointer; }
   left: 0;
   right: 0;
   z-index: 90;
+  /* Never swallow clicks meant for the app behind it. */
+  pointer-events: none;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1150,3 +1152,47 @@ button { font: inherit; cursor: pointer; }
   color: #ffe9c2;
   font-size: 13px;
 }
+
+/* --- login tabs (mobile OTP / password) --- */
+.auth-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  margin: 16px 0 18px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.auth-tab {
+  flex: 1;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.auth-tab.active { background: var(--accent); color: #fff; }
+.otp-hint {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  font-size: 12.5px;
+  color: var(--text);
+}
+#pane-phone .btn.primary + .btn.primary { margin-top: 8px; }
+
+/* --- search: people first, then messages --- */
+.search-people { border-bottom: 1px solid var(--line); padding-bottom: 6px; margin-bottom: 6px; }
+.search-label {
+  display: block;
+  padding: 6px 10px 2px;
+  font-size: 10.5px;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.stale-bar .btn { pointer-events: auto; }

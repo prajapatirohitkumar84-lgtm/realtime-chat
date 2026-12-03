@@ -6,8 +6,10 @@ One Node process, one SQLite file, no external services to sign up for.
 
 ## What it does
 
-- **Accounts** — sign up and sign in with a username and password. Passwords are
-  hashed with bcrypt; sessions are random tokens in an HttpOnly cookie, valid 30 days.
+- **Accounts** — sign in with a **mobile number and a one-time code**, or with the
+  older username and password (second tab). OTPs are hashed, valid 5 minutes, five
+  attempts, one request per minute per number. Sessions are random tokens in an
+  HttpOnly cookie, valid 30 days.
 - **Channels** — three starter channels (`#general`, `#random`, `#help`) and a `+`
   button to create more. New channels appear in everyone's sidebar immediately.
 - **Direct messages** — click `+` under Direct messages, pick a person. A DM is
@@ -153,6 +155,11 @@ systemd or pm2 so it restarts on reboot.
 | `TURN_URL` | — | Optional. TURN relay URL(s), comma separated, for calls across strict networks. |
 | `TURN_USERNAME` | — | Optional. TURN username. |
 | `TURN_CREDENTIAL` | — | Optional. TURN password. |
+| `MSG91_AUTH_KEY` | — | Optional. Sends OTPs through MSG91. |
+| `MSG91_TEMPLATE_ID` | — | Optional. MSG91 template that contains the OTP variable. |
+| `TWILIO_ACCOUNT_SID` | — | Optional. Sends OTPs through Twilio instead. |
+| `TWILIO_AUTH_TOKEN` | — | Optional. Twilio auth token. |
+| `TWILIO_FROM` | — | Optional. Twilio sender number. |
 | `ADMIN_USERNAME` | — | The username that is admin. Set this on a live host: without it, whoever registers first becomes admin — and on a host that resets its disk, that is a different person after every restart. |
 | `AI_API_KEY` | — | Optional. Enables AI smart replies (OpenAI-compatible API). |
 | `AI_API_URL` | `https://api.openai.com/v1/chat/completions` | Optional. Any OpenAI-compatible endpoint. |

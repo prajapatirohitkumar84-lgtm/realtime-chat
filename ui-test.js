@@ -32,6 +32,8 @@ function startServer() {
 
 async function signUp(page, username, password) {
   await page.goto(BASE, { waitUntil: 'networkidle2' });
+  await page.waitForSelector('#auth', { visible: true });
+  await page.click('#tab-password');
   await page.waitForSelector('#auth-switch', { visible: true });
   await page.click('#auth-switch');
   await page.type('#auth-username', username);
@@ -88,6 +90,10 @@ async function run() {
   await alice.goto(BASE, { waitUntil: 'networkidle2' });
   await alice.waitForSelector('#auth', { visible: true });
   check('unauthenticated visitor sees the sign-in card', true);
+  check('mobile number login is the default tab',
+    await alice.$eval('#pane-phone', (el) => !el.hidden));
+  check('the password form is available as a second tab',
+    await alice.$eval('#pane-password', (el) => el.hidden));
   await alice.screenshot({ path: `${SHOTS}/01-login.png` });
 
   await signUp(alice, 'alice', 'correct-horse');
@@ -127,7 +133,8 @@ async function run() {
   check('the markup text itself is shown', (await textOf(alice)).includes('<img src=x'));
 
   const onlineText = await alice.$eval('#online-list', (e) => e.innerText);
-  check('online list shows both users', onlineText.includes('alice') && onlineText.includes('bob'), onlineText);
+  check('online list shows you', onlineText.includes('alice'), onlineText);
+  check('online list hides people you have no chat with yet', !onlineText.includes('bob'), onlineText);
 
   await alice.screenshot({ path: `${SHOTS}/02-desktop-chat.png` });
 

@@ -472,6 +472,44 @@ async function run() {
   check('nobody can invite into a call they are not in', (await outsiderInvite) === false);
   carolSock2.disconnect();
 
+
+  console.log('\n-- phone + OTP login --');
+  const otpReq = await post('/api/auth/otp/request', { phone: '9876500011' });
+  check('an OTP request is accepted', otpReq.status === 200 && otpReq.json.ok === true,
+    JSON.stringify(otpReq.json));
+  check('without an SMS provider the code comes back for development',
+    otpReq.json.channel === 'dev' && /^\d{6}$/.test(String(otpReq.json.devCode || '')),
+    JSON.stringify(otpReq.json));
+
+  const tooSoon = await post('/api/auth/otp/request', { phone: '9876500011' });
+  check('a second code within a minute is refused (429)', tooSoon.status === 429, String(tooSoon.status));
+
+  const badCode = await post('/api/auth/otp/verify', { phone: '9876500011', code: '000000' });
+  check('a wrong code is rejected (401)', badCode.status === 401, String(badCode.status));
+
+  const goodCode = await post('/api/auth/otp/verify', {
+    phone: '9876500011',
+    code: otpReq.json.devCode,
+    name: 'Phone User'
+  });
+  check('the right code signs the person in', goodCode.status === 200 && !!goodCode.cookie,
+    JSON.stringify(goodCode.json));
+  check('a new phone account gets a readable name',
+    goodCode.json.user && goodCode.json.user.name === 'Phone User', JSON.stringify(goodCode.json.user));
+
+  const phoneBoot = await get('/api/bootstrap', goodCode.cookie);
+  check('the phone session works on the API', phoneBoot.status === 200 &&
+    phoneBoot.json.user && phoneBoot.json.user.username.length > 0);
+
+  const badPhone = await post('/api/auth/otp/request', { phone: '12' });
+  check('an invalid number is refused (400)', badPhone.status === 400, String(badPhone.status));
+
+  console.log('\n-- searching for people --');
+  const peopleHit = await get('/api/search?q=alice', bob.cookie);
+  check('search returns people, not only messages',
+    Array.isArray(peopleHit.json.people) && peopleHit.json.people.some((p) => p.username === 'alice'),
+    JSON.stringify(peopleHit.json.people));
+
   console.log('\n-- persistence across restart --');
   sockA2.disconnect(); sockB.disconnect(); sockB2.disconnect(); carolSock.disconnect();
   await stopServer(server);

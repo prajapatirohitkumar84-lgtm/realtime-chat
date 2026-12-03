@@ -105,6 +105,7 @@ async function run() {
     page.on('pageerror', (e) => console.log('PAGEERR', user, e.message));
     await page.evaluateOnNewDocument(MOCK);
     await page.goto(BASE, { waitUntil: 'networkidle2' });
+    await page.click('#tab-password');
     await page.click('#auth-switch');
     await page.type('#auth-username', user);
     await page.type('#auth-password', 'password123');

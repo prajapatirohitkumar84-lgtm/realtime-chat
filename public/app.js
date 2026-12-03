@@ -2,7 +2,7 @@
 
 // Must match the server's BUILD stamp. The footer shows the server's version, so
 // without this a cached bundle can claim to be new while running old code.
-const CLIENT_BUILD = 'v5.4';
+const CLIENT_BUILD = 'v6.0';
 
 /* ------------------------------------------------------------------ *
  * state
@@ -33,6 +33,11 @@ const $ = (id) => document.getElementById(id);
 
 const els = {
   auth: $('auth'), authForm: $('auth-form'), authUser: $('auth-username'), authPass: $('auth-password'),
+  phoneInput: $('phone-input'), otpInput: $('otp-input'), otpField: $('otp-field'),
+  otpSend: $('otp-send'), otpVerify: $('otp-verify'), otpError: $('otp-error'), otpHint: $('otp-hint'),
+  nameInput: $('name-input'), nameField: $('name-field'),
+  tabPhone: $('tab-phone'), tabPassword: $('tab-password'),
+  panePhone: $('pane-phone'), panePassword: $('pane-password'),
   authError: $('auth-error'), authSubmit: $('auth-submit'), authSub: $('auth-sub'),
   authSwitch: $('auth-switch'), authSwitchText: $('auth-switch-text'),
   app: $('app'), sidebar: $('sidebar'), roomList: $('room-list'), dmList: $('dm-list'),
@@ -101,6 +106,96 @@ function showAuth() {
   els.auth.hidden = false;
   els.authUser.focus();
 }
+
+function setAuthTab(tab) {
+  const phone = tab === 'phone';
+  els.panePhone.hidden = !phone;
+  els.panePassword.hidden = phone;
+  els.tabPhone.classList.toggle('active', phone);
+  els.tabPassword.classList.toggle('active', !phone);
+  if (els.otpError) els.otpError.hidden = true;
+}
+
+els.tabPhone.addEventListener('click', () => setAuthTab('phone'));
+els.tabPassword.addEventListener('click', () => setAuthTab('password'));
+
+/* --- mobile + OTP --- */
+let otpPhone = null;
+
+function showOtpError(message) {
+  els.otpError.textContent = message;
+  els.otpError.hidden = false;
+}
+
+els.otpSend.addEventListener('click', async () => {
+  els.otpError.hidden = true;
+  const phone = els.phoneInput.value.trim();
+  if (phone.replace(/\D/g, '').length < 10) {
+    showOtpError('Enter a valid mobile number.');
+    return;
+  }
+
+  els.otpSend.disabled = true;
+  try {
+    const data = await api('/api/auth/otp/request', {
+      method: 'POST',
+      body: JSON.stringify({ phone })
+    });
+    otpPhone = phone;
+
+    els.otpField.hidden = false;
+    els.nameField.hidden = false;
+    els.otpVerify.hidden = false;
+    els.otpSend.textContent = 'Resend code';
+    els.otpHint.hidden = false;
+
+    if (data.devCode) {
+      els.otpHint.textContent = 'No SMS provider configured — development code: ' + data.devCode;
+      els.otpInput.value = data.devCode;
+    } else {
+      els.otpHint.textContent = `Code sent to ${phone}. It expires in 5 minutes.`;
+      els.otpInput.value = '';
+    }
+    els.otpInput.focus();
+  } catch (err) {
+    showOtpError(err.message);
+  } finally {
+    els.otpSend.disabled = false;
+  }
+});
+
+els.otpVerify.addEventListener('click', async () => {
+  els.otpError.hidden = true;
+  const code = els.otpInput.value.replace(/\D/g, '');
+  if (code.length !== 6) {
+    showOtpError('Enter the 6-digit code.');
+    return;
+  }
+
+  els.otpVerify.disabled = true;
+  try {
+    await api('/api/auth/otp/verify', {
+      method: 'POST',
+      body: JSON.stringify({
+        phone: otpPhone || els.phoneInput.value.trim(),
+        code,
+        name: els.nameInput.value.trim()
+      })
+    });
+    await enterApp();
+  } catch (err) {
+    showOtpError(err.message);
+  } finally {
+    els.otpVerify.disabled = false;
+  }
+});
+
+els.otpInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    els.otpVerify.click();
+  }
+});
 
 els.authSwitch.addEventListener('click', () => {
   setAuthMode(state.authMode === 'login' ? 'register' : 'login');
@@ -507,11 +602,33 @@ async function openDmWith(peerId, peerName) {
   }
 }
 
+function refreshPresenceUi() {
+  renderOnline();
+
+  for (const li of document.querySelectorAll('#dm-list li[data-id]')) {
+    const dm = state.dms.find((d) => d.id === Number(li.dataset.id));
+    if (!dm) continue;
+    const dot = li.querySelector('.presence-dot');
+    if (dot) {
+      const online = isOnline(dm.otherId);
+      dot.classList.toggle('online', online);
+      dot.title = online ? 'Online' : 'Offline';
+    }
+    const sub = li.querySelector('.room-sub');
+    if (sub) sub.textContent = isOnline(dm.otherId) ? 'Online' : (dm.lastMessage || 'Tap to start chatting');
+  }
+}
+
 function renderOnline() {
   const list = $('online-list');
+  const contacts = new Set(state.dms.map((d) => Number(d.otherId)));
+  // Only yourself and people you have a chat with — not every account online.
+  const visible = state.online.filter((p) =>
+    (state.me && p.id === state.me.id) || contacts.has(Number(p.id)));
+
   if (list) {
     list.innerHTML = '';
-    for (const person of state.online) {
+    for (const person of visible) {
       const li = document.createElement('li');
       li.style.cursor = 'default';
 
@@ -527,7 +644,7 @@ function renderOnline() {
     }
   }
   const count = $('online-count');
-  if (count) count.textContent = `${state.online.length} online`;
+  if (count) count.textContent = `${visible.length} online`;
 }
 
 function toggleDmPicker() {
@@ -961,7 +1078,38 @@ els.search.addEventListener('input', () => {
     try {
       const data = await api(`/api/search?q=${encodeURIComponent(term)}`);
       els.searchResults.innerHTML = '';
-      if (!data.results.length) {
+
+      // People first: typing a name should find the person, not just old text.
+      if (data.people && data.people.length) {
+        const head = document.createElement('li');
+        head.className = 'search-label';
+        head.textContent = 'People';
+        els.searchResults.append(head);
+
+        for (const person of data.people) {
+          const li = document.createElement('li');
+          const dot = document.createElement('span');
+          dot.className = 'presence-dot' + (isOnline(person.id) ? ' online' : '');
+          const name = document.createElement('span');
+          name.className = 'label';
+          name.textContent = person.name;
+          li.append(dot, name);
+          li.addEventListener('click', () => {
+            els.search.value = '';
+            els.searchResults.hidden = true;
+            openDmWith(person.id, person.username);
+          });
+          els.searchResults.append(li);
+        }
+
+        if (data.results.length) {
+          const head2 = document.createElement('li');
+          head2.className = 'search-label';
+          head2.textContent = 'Messages';
+          els.searchResults.append(head2);
+        }
+      }
+      if (!data.results.length && !(data.people && data.people.length)) {
         const li = document.createElement('li');
         li.className = 'muted';
         li.style.cursor = 'default';
@@ -1651,8 +1799,9 @@ function connectSocket() {
 
   socket.on('presence', (list) => {
     state.online = list;
-    if (state.section === 'chat' || state.section === 'teams') renderSidebar();
-    else renderOnline();
+    // Refresh only what presence affects. Rebuilding the whole panel here closed
+    // the "new chat" picker every time anyone connected.
+    refreshPresenceUi();
   });
 
   socket.on('rooms:changed', (rooms) => {
@@ -1792,8 +1941,11 @@ els.themeMenu.addEventListener('click', toggleTheme);
 /* ------------------------------------------------------------------ *
  * rail sections
  * ------------------------------------------------------------------ */
-document.querySelectorAll('.rail-btn[data-section]').forEach((btn) => {
-  btn.addEventListener('click', () => setSection(btn.dataset.section));
+// Delegated on document: works even if the rail is re-rendered later, and does
+// not depend on this line running before the buttons exist.
+document.addEventListener('click', (event) => {
+  const btn = event.target.closest && event.target.closest('.rail-btn[data-section]');
+  if (btn) setSection(btn.dataset.section);
 });
 
 async function setSection(section) {

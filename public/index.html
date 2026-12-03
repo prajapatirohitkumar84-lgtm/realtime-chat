@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#12141a" />
 <title>Chat</title>
-<link rel="stylesheet" href="/styles.css?v=14" />
+<link rel="stylesheet" href="/styles.css?v=15" />
 </head>
 <body>
 
@@ -18,28 +18,65 @@
 <div id="auth" class="auth" hidden>
   <form class="auth-card" id="auth-form" autocomplete="on">
     <h1 class="brand">Chat<span class="dot">.</span></h1>
-    <p class="auth-sub" id="auth-sub">Sign in to your account</p>
 
-    <label class="field">
-      <span>Username</span>
-      <input id="auth-username" name="username" autocomplete="username" autocapitalize="none"
-             spellcheck="false" maxlength="20" required />
-    </label>
+    <div class="auth-tabs" role="tablist">
+      <button type="button" class="auth-tab active" id="tab-phone">Mobile</button>
+      <button type="button" class="auth-tab" id="tab-password">Password</button>
+    </div>
 
-    <label class="field">
-      <span>Password</span>
-      <input id="auth-password" name="password" type="password" autocomplete="current-password"
-             minlength="8" maxlength="200" required />
-    </label>
+    <!-- mobile + OTP -->
+    <div id="pane-phone">
+      <p class="auth-sub">Sign in with your mobile number</p>
 
-    <p class="form-error" id="auth-error" role="alert" hidden></p>
+      <label class="field">
+        <span>Mobile number</span>
+        <input id="phone-input" type="tel" inputmode="numeric" autocomplete="tel"
+               placeholder="98765 43210" maxlength="16" />
+      </label>
 
-    <button class="btn primary" id="auth-submit" type="submit">Sign in</button>
+      <label class="field" id="otp-field" hidden>
+        <span>6-digit code</span>
+        <input id="otp-input" inputmode="numeric" autocomplete="one-time-code"
+               maxlength="6" placeholder="••••••" />
+      </label>
 
-    <p class="auth-switch">
-      <span id="auth-switch-text">New here?</span>
-      <button type="button" class="link" id="auth-switch">Create an account</button>
-    </p>
+      <label class="field" id="name-field" hidden>
+        <span>Your name (for new accounts)</span>
+        <input id="name-input" maxlength="40" placeholder="Rohit" />
+      </label>
+
+      <p class="form-error" id="otp-error" role="alert" hidden></p>
+      <p class="otp-hint" id="otp-hint" hidden></p>
+
+      <button class="btn primary" type="button" id="otp-send">Send code</button>
+      <button class="btn primary" type="button" id="otp-verify" hidden>Verify and continue</button>
+    </div>
+
+    <!-- username + password (older accounts) -->
+    <div id="pane-password" hidden>
+      <p class="auth-sub" id="auth-sub">Sign in to your account</p>
+
+      <label class="field">
+        <span>Username</span>
+        <input id="auth-username" name="username" autocomplete="username" autocapitalize="none"
+               spellcheck="false" maxlength="20" />
+      </label>
+
+      <label class="field">
+        <span>Password</span>
+        <input id="auth-password" name="password" type="password" autocomplete="current-password"
+               minlength="8" maxlength="200" />
+      </label>
+
+      <p class="form-error" id="auth-error" role="alert" hidden></p>
+
+      <button class="btn primary" id="auth-submit" type="submit">Sign in</button>
+
+      <p class="auth-switch">
+        <span id="auth-switch-text">New here?</span>
+        <button type="button" class="link" id="auth-switch">Create an account</button>
+      </p>
+    </div>
   </form>
 </div>
 
@@ -234,6 +271,6 @@
 </div>
 
 <script src="/socket.io/socket.io.js"></script>
-<script src="/app.js?v=14"></script>
+<script src="/app.js?v=15"></script>
 </body>
 </html>

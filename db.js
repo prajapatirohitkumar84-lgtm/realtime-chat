@@ -108,6 +108,24 @@ ensureColumn('messages', 'kind', "kind TEXT NOT NULL DEFAULT 'text'");
 ensureColumn('messages', 'file_id', 'file_id INTEGER');
 ensureColumn('files', 'stored_name', "stored_name TEXT NOT NULL DEFAULT ''");
 ensureColumn('users', 'read_receipts', 'read_receipts INTEGER NOT NULL DEFAULT 1');
+ensureColumn('users', 'phone', 'phone TEXT');
+ensureColumn('users', 'display_name', 'display_name TEXT');
+
+// One account per phone number. Partial index, because older accounts have none.
+db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone) WHERE phone IS NOT NULL");
+
+// One-time codes for phone login. Only a hash is stored, like a password.
+db.exec(`
+CREATE TABLE IF NOT EXISTS otps (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  phone      TEXT NOT NULL,
+  code_hash  TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  attempts   INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_otps_phone ON otps(phone, id);
+`);
 
 // Who is admin: set ADMIN_USERNAME on the host and that account is promoted on
 // every start. Without it, the first account becomes admin so a fresh install
