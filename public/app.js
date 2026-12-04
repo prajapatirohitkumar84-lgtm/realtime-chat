@@ -2,7 +2,7 @@
 
 // Must match the server's BUILD stamp. The footer shows the server's version, so
 // without this a cached bundle can claim to be new while running old code.
-const CLIENT_BUILD = 'v7.0';
+const CLIENT_BUILD = 'v7.1';
 
 /* ------------------------------------------------------------------ *
  * state
@@ -36,7 +36,8 @@ const $ = (id) => document.getElementById(id);
 const els = {
   auth: $('auth'), authForm: $('auth-form'), authUser: $('auth-username'), authPass: $('auth-password'),
   phoneInput: $('phone-input'), otpInput: $('otp-input'), otpField: $('otp-field'),
-  otpSend: $('otp-send'), otpVerify: $('otp-verify'), otpError: $('otp-error'), otpHint: $('otp-hint'),
+  otpSend: $('otp-send'), otpVerify: $('otp-verify'), otpResend: $('otp-resend'),
+  otpError: $('otp-error'), otpHint: $('otp-hint'),
   nameInput: $('name-input'), nameField: $('name-field'),
   tabPhone: $('tab-phone'), tabPassword: $('tab-password'),
   panePhone: $('pane-phone'), panePassword: $('pane-password'),
@@ -155,7 +156,7 @@ function showOtpError(message) {
   els.otpError.hidden = false;
 }
 
-els.otpSend.addEventListener('click', async () => {
+async function requestOtp() {
   els.otpError.hidden = true;
   const value = els.phoneInput.value.trim();
   const byEmail = state.contactChannel === 'email';
@@ -171,6 +172,7 @@ els.otpSend.addEventListener('click', async () => {
   }
 
   els.otpSend.disabled = true;
+  els.otpResend.disabled = true;
   try {
     const data = await api('/api/auth/otp/request', {
       method: 'POST',
@@ -180,8 +182,11 @@ els.otpSend.addEventListener('click', async () => {
 
     els.otpField.hidden = false;
     els.nameField.hidden = false;
+
+    // Swap the button in place: nothing below it jumps when the code is sent.
+    els.otpSend.hidden = true;
     els.otpVerify.hidden = false;
-    els.otpSend.textContent = 'Resend code';
+    els.otpResend.hidden = false;
     els.otpHint.hidden = false;
 
     if (data.devCode) {
@@ -196,8 +201,12 @@ els.otpSend.addEventListener('click', async () => {
     showOtpError(err.message);
   } finally {
     els.otpSend.disabled = false;
+    els.otpResend.disabled = false;
   }
-});
+}
+
+els.otpSend.addEventListener('click', requestOtp);
+els.otpResend.addEventListener('click', requestOtp);
 
 els.otpVerify.addEventListener('click', async () => {
   els.otpError.hidden = true;

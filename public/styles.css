@@ -47,15 +47,21 @@ button { font: inherit; cursor: pointer; }
 .auth {
   position: fixed;
   inset: 0;
-  display: grid;
-  place-items: center;
-  padding: 24px;
+  display: flex;
+  justify-content: center;
+  /* Flex + auto margins keeps the card centred when it fits and lets the page
+     scroll when the keyboard or the extra OTP fields make it taller. */
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  padding: 24px 16px;
   background: radial-gradient(1200px 600px at 50% -10%, #1b2540 0%, var(--bg) 60%);
 }
 
 .auth-card {
   width: 100%;
   max-width: 380px;
+  margin: auto;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 16px;
@@ -1288,3 +1294,19 @@ button { font: inherit; cursor: pointer; }
 }
 .status-avatar.fresh { border-color: #3ddc84; }
 .status-avatar.mine { border-style: dashed; }
+
+/* login: keep the action button in one place, and never trap the page */
+.auth-card input, .auth-card select, .auth-card textarea { max-width: 100%; }
+.otp-resend {
+  display: block;
+  margin: 10px auto 0;
+  background: none;
+  border: 0;
+  color: var(--accent);
+  font-size: 12.5px;
+  text-decoration: underline;
+}
+@media (max-width: 480px) {
+  .auth { padding: 14px 12px 24px; }
+  .auth-card { padding: 20px 16px; }
+}

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#12141a" />
 <title>Chat</title>
-<link rel="stylesheet" href="/styles.css?v=19" />
+<link rel="stylesheet" href="/styles.css?v=20" />
 </head>
 <body>
 
@@ -56,6 +56,7 @@
 
       <button class="btn primary" type="button" id="otp-send">Send code</button>
       <button class="btn primary" type="button" id="otp-verify" hidden>Verify and continue</button>
+      <button class="link otp-resend" type="button" id="otp-resend" hidden>Resend code</button>
     </div>
 
     <!-- username + password (older accounts) -->
@@ -316,6 +317,6 @@
 </div>
 
 <script src="/socket.io/socket.io.js"></script>
-<script src="/app.js?v=19"></script>
+<script src="/app.js?v=20"></script>
 </body>
 </html>

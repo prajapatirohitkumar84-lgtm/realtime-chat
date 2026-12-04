@@ -36,6 +36,14 @@ async function signUp(page, name, phone) {
   await page.type('#phone-input', phone);
   await page.click('#otp-send');
   await page.waitForSelector('#otp-verify:not([hidden])', { timeout: 10000 });
+
+  // The verify button must take the send button's place, not push the card down.
+  const shift = await page.evaluate(() => {
+    const v = document.getElementById('otp-verify').getBoundingClientRect();
+    return { top: Math.round(v.top), sendHidden: document.getElementById('otp-send').hidden };
+  });
+  check('the action button stays in place after the code is sent',
+    shift.sendHidden === true, JSON.stringify(shift));
   await page.type('#name-input', name);
   await page.click('#otp-verify');
   await page.waitForSelector('#app:not([hidden])', { timeout: 10000 });
@@ -91,6 +99,17 @@ async function run() {
   check('unauthenticated visitor sees the sign-in card', true);
   check('mobile number login is the default tab',
     await alice.$eval('#pane-phone', (el) => !el.hidden));
+
+  const authLayout = await alice.evaluate(() => {
+    const auth = document.getElementById('auth');
+    const send = document.getElementById('otp-send').getBoundingClientRect();
+    return {
+      scrollable: getComputedStyle(auth).overflowY === 'auto',
+      sendTop: Math.round(send.top)
+    };
+  });
+  check('the login page can scroll when it is taller than the screen',
+    authLayout.scrollable, JSON.stringify(authLayout));
   check('the password form is available as a second tab',
     await alice.$eval('#pane-password', (el) => el.hidden));
   await alice.screenshot({ path: `${SHOTS}/01-login.png` });
