@@ -22,7 +22,7 @@ const { Server } = require('socket.io');
 const { db, UPLOAD_DIR, ADMIN_USERNAME } = require('./db');
 
 const PORT = Number(process.env.PORT) || 3000;
-const BUILD = 'v6.2 · 2026-12-04';
+const BUILD = 'v6.3 · 2026-12-04';
 const SESSION_COOKIE = 'chat_sid';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_BODY = 2000;
@@ -54,12 +54,14 @@ const q = {
   setRole: db.prepare('UPDATE users SET role = ? WHERE id = ?'),
   countUsers: db.prepare('SELECT COUNT(*) AS n FROM users'),
   userByPhone: db.prepare('SELECT * FROM users WHERE phone = ?'),
+  userByEmail: db.prepare('SELECT * FROM users WHERE email = ?'),
+  insertEmailUser: db.prepare('INSERT INTO users (username, display_name, email, password_hash) VALUES (?, ?, ?, ?)'),
   insertPhoneUser: db.prepare('INSERT INTO users (username, display_name, phone, password_hash) VALUES (?, ?, ?, ?)'),
-  insertOtp: db.prepare('INSERT INTO otps (phone, code_hash, expires_at) VALUES (?, ?, ?)'),
-  latestOtp: db.prepare('SELECT * FROM otps WHERE phone = ? ORDER BY id DESC LIMIT 1'),
+  insertOtp: db.prepare('INSERT INTO otps (target, channel, code_hash, expires_at) VALUES (?, ?, ?, ?)'),
+  latestOtp: db.prepare('SELECT * FROM otps WHERE target = ? ORDER BY id DESC LIMIT 1'),
   bumpOtpAttempt: db.prepare('UPDATE otps SET attempts = attempts + 1 WHERE id = ?'),
   deleteOtp: db.prepare('DELETE FROM otps WHERE id = ?'),
-  recentOtp: db.prepare("SELECT id FROM otps WHERE phone = ? AND created_at > datetime('now', '-60 seconds') LIMIT 1"),
+  recentOtp: db.prepare("SELECT id FROM otps WHERE target = ? AND created_at > datetime('now', '-60 seconds') LIMIT 1"),
   countAdmins: db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'"),
 
   insertSession: db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)'),
@@ -295,6 +297,35 @@ function normalizePhone(value) {
   return null;
 }
 
+function normalizeEmail(value) {
+  const email = String(value || '').trim().toLowerCase();
+  if (email.length < 5 || email.length > 120) return null;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) ? email : null;
+}
+
+async function sendOtpEmail(to, code) {
+  if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) return 'dev';
+
+  const nodemailer = require('nodemailer');
+  const transport = nodemailer.createTransport({
+    host: process.env.SMTP_HOST,
+    port: Number(process.env.SMTP_PORT || 587),
+    secure: process.env.SMTP_SECURE === '1',
+    auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
+  });
+
+  await transport.sendMail({
+    from: process.env.MAIL_FROM || process.env.SMTP_USER,
+    to,
+    subject: `Your Chat code: ${code}`,
+    text: `Your Chat verification code is ${code}. It expires in 5 minutes.`,
+    html: `<p>Your Chat verification code is <strong style="font-size:20px">${code}</strong></p>` +
+      '<p>It expires in 5 minutes. If you did not ask for this, ignore this mail.</p>'
+  });
+
+  return 'smtp';
+}
+
 async function sendOtpSms(phone, code) {
   const text = `Your Chat verification code is ${code}. It expires in 5 minutes.`;
 
@@ -336,8 +367,10 @@ async function sendOtpSms(phone, code) {
 app.get('/api/auth/config', (req, res) => {
   const msg91 = !!(process.env.MSG91_AUTH_KEY && process.env.MSG91_TEMPLATE_ID);
   const twilio = !!(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_FROM);
+  const smtp = !!(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
   res.json({
     sms: msg91 ? 'msg91' : twilio ? 'twilio' : 'dev',
+    email: smtp ? 'smtp' : 'dev',
     otpTtlSeconds: 300
   });
 });
@@ -345,28 +378,35 @@ app.get('/api/auth/config', (req, res) => {
 app.post('/api/auth/otp/request', async (req, res) => {
   if (tooManyAttempts(req.ip)) return res.status(429).json({ error: 'Too many attempts. Wait a minute.' });
 
-  const phone = normalizePhone(req.body?.phone);
-  if (!phone) return res.status(400).json({ error: 'Enter a valid mobile number with country code.' });
-  if (q.recentOtp.get(phone)) {
+  // Either a mobile number or an email address; whichever arrives decides the channel.
+  const email = normalizeEmail(req.body?.email);
+  const phone = email ? null : normalizePhone(req.body?.phone);
+  const target = email || phone;
+  if (!target) {
+    return res.status(400).json({ error: 'Enter a valid mobile number or email address.' });
+  }
+  if (q.recentOtp.get(target)) {
     return res.status(429).json({ error: 'A code was just sent. Wait a minute before asking again.' });
   }
 
   const code = String(Math.floor(100000 + Math.random() * 900000));
   const expires = new Date(Date.now() + 5 * 60 * 1000).toISOString().slice(0, 19).replace('T', ' ');
-  q.insertOtp.run(phone, bcrypt.hashSync(code, 8), expires);
+  const kind = email ? 'email' : 'sms';
+  q.insertOtp.run(target, kind, bcrypt.hashSync(code, 8), expires);
 
   let channel = 'dev';
   try {
-    channel = await sendOtpSms(phone, code);
+    channel = email ? await sendOtpEmail(email, code) : await sendOtpSms(phone, code);
   } catch (err) {
     console.error('OTP send failed:', err.message);
-    return res.status(502).json({ error: 'Could not send the SMS: ' + err.message });
+    return res.status(502).json({ error: `Could not send the ${kind === 'email' ? 'email' : 'SMS'}: ${err.message}` });
   }
 
-  console.log(`OTP for ${phone} sent via ${channel}`);
+  console.log(`OTP for ${target} sent via ${channel}`);
   res.json({
     ok: true,
     channel,
+    target: kind,
     expiresInSeconds: 300,
     ...(channel === 'dev' ? { devCode: code } : {})
   });
@@ -375,12 +415,14 @@ app.post('/api/auth/otp/request', async (req, res) => {
 app.post('/api/auth/otp/verify', (req, res) => {
   if (tooManyAttempts(req.ip)) return res.status(429).json({ error: 'Too many attempts. Wait a minute.' });
 
-  const phone = normalizePhone(req.body?.phone);
+  const email = normalizeEmail(req.body?.email);
+  const phone = email ? null : normalizePhone(req.body?.phone);
+  const target = email || phone;
   const code = String(req.body?.code || '').replace(/\D/g, '');
-  if (!phone) return res.status(400).json({ error: 'Enter a valid mobile number.' });
+  if (!target) return res.status(400).json({ error: 'Enter a valid mobile number or email address.' });
   if (code.length !== 6) return res.status(400).json({ error: 'Enter the 6-digit code.' });
 
-  const row = q.latestOtp.get(phone);
+  const row = q.latestOtp.get(target);
   if (!row) return res.status(400).json({ error: 'Request a code first.' });
   if (row.attempts >= 5) return res.status(429).json({ error: 'Too many wrong codes. Request a new one.' });
   if (new Date(row.expires_at.replace(' ', 'T') + 'Z') < new Date()) {
@@ -392,11 +434,13 @@ app.post('/api/auth/otp/verify', (req, res) => {
   }
   q.deleteOtp.run(row.id);
 
-  let user = q.userByPhone.get(phone);
+  let user = email ? q.userByEmail.get(email) : q.userByPhone.get(phone);
   if (!user) {
-    const name = (typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 40) : '') ||
-      'User ' + phone.slice(-4);
-    const info = q.insertPhoneUser.run(phone, name, phone, 'otp-only');
+    const fallback = email ? email.split('@')[0].slice(0, 24) : 'User ' + phone.slice(-4);
+    const name = (typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 40) : '') || fallback;
+    const info = email
+      ? q.insertEmailUser.run(email, name, email, 'otp-only')
+      : q.insertPhoneUser.run(phone, name, phone, 'otp-only');
     const userId = Number(info.lastInsertRowid);
     if (q.countUsers.get().n === 1) q.setRole.run('admin', userId);
     user = q.userById.get(userId);

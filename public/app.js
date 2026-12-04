@@ -2,7 +2,7 @@
 
 // Must match the server's BUILD stamp. The footer shows the server's version, so
 // without this a cached bundle can claim to be new while running old code.
-const CLIENT_BUILD = 'v6.2';
+const CLIENT_BUILD = 'v6.3';
 
 /* ------------------------------------------------------------------ *
  * state
@@ -115,8 +115,32 @@ function setAuthTab(tab) {
 els.tabPhone.addEventListener('click', () => setAuthTab('phone'));
 els.tabPassword.addEventListener('click', () => setAuthTab('password'));
 
-/* --- mobile + OTP --- */
+/* --- mobile or email + OTP --- */
 let otpPhone = null;
+state.contactChannel = 'sms';
+
+function setContactChannel(channel) {
+  state.contactChannel = channel;
+  const email = channel === 'email';
+  $('channel-sms').classList.toggle('active', !email);
+  $('channel-email').classList.toggle('active', email);
+
+  const input = els.phoneInput;
+  input.type = email ? 'email' : 'tel';
+  input.inputMode = email ? 'email' : 'numeric';
+  input.autocomplete = email ? 'email' : 'tel';
+  input.placeholder = email ? 'you@example.com' : '98765 43210';
+  input.maxLength = email ? 120 : 16;
+  input.value = '';
+  $('contact-label').textContent = email ? 'Email address' : 'Mobile number';
+  els.otpField.hidden = true;
+  els.otpVerify.hidden = true;
+  els.otpHint.hidden = true;
+  els.otpError.hidden = true;
+}
+
+$('channel-sms').addEventListener('click', () => setContactChannel('sms'));
+$('channel-email').addEventListener('click', () => setContactChannel('email'));
 
 function showOtpError(message) {
   els.otpError.textContent = message;
@@ -125,8 +149,15 @@ function showOtpError(message) {
 
 els.otpSend.addEventListener('click', async () => {
   els.otpError.hidden = true;
-  const phone = els.phoneInput.value.trim();
-  if (phone.replace(/\D/g, '').length < 10) {
+  const value = els.phoneInput.value.trim();
+  const byEmail = state.contactChannel === 'email';
+
+  if (byEmail) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(value)) {
+      showOtpError('Enter a valid email address.');
+      return;
+    }
+  } else if (value.replace(/\D/g, '').length < 10) {
     showOtpError('Enter a valid mobile number.');
     return;
   }
@@ -135,9 +166,9 @@ els.otpSend.addEventListener('click', async () => {
   try {
     const data = await api('/api/auth/otp/request', {
       method: 'POST',
-      body: JSON.stringify({ phone })
+      body: JSON.stringify(byEmail ? { email: value } : { phone: value })
     });
-    otpPhone = phone;
+    otpPhone = value;
 
     els.otpField.hidden = false;
     els.nameField.hidden = false;
@@ -146,10 +177,10 @@ els.otpSend.addEventListener('click', async () => {
     els.otpHint.hidden = false;
 
     if (data.devCode) {
-      els.otpHint.textContent = 'No SMS provider configured — development code: ' + data.devCode;
+      els.otpHint.textContent = 'No provider configured — development code: ' + data.devCode;
       els.otpInput.value = data.devCode;
     } else {
-      els.otpHint.textContent = `Code sent to ${phone}. It expires in 5 minutes.`;
+      els.otpHint.textContent = `Code sent to ${value}. It expires in 5 minutes.`;
       els.otpInput.value = '';
     }
     els.otpInput.focus();
@@ -173,7 +204,9 @@ els.otpVerify.addEventListener('click', async () => {
     await api('/api/auth/otp/verify', {
       method: 'POST',
       body: JSON.stringify({
-        phone: otpPhone || els.phoneInput.value.trim(),
+        ...(state.contactChannel === 'email'
+          ? { email: otpPhone || els.phoneInput.value.trim() }
+          : { phone: otpPhone || els.phoneInput.value.trim() }),
         code,
         name: els.nameInput.value.trim()
       })
@@ -274,13 +307,20 @@ async function showSmsStatus() {
   if (!note) return;
   try {
     const cfg = await api('/api/auth/config');
-    if (cfg.sms === 'dev') {
-      note.hidden = false;
-      note.textContent = 'No SMS provider is configured, so the code appears on screen. ' +
-        'Add MSG91 or Twilio keys on the server to receive it by SMS.';
+    const smsOff = cfg.sms === 'dev';
+    const mailOff = cfg.email === 'dev';
+    note.hidden = false;
+
+    if (!smsOff && !mailOff) {
+      note.textContent = `Codes go out by SMS (${cfg.sms}) and by email (${cfg.email}).`;
+    } else if (!mailOff) {
+      note.textContent = `Email codes work through ${cfg.email}. SMS is not configured, ` +
+        'so the code appears on screen if you pick SMS.';
+    } else if (!smsOff) {
+      note.textContent = `SMS codes work through ${cfg.sms}. Email is not configured.`;
     } else {
-      note.hidden = false;
-      note.textContent = `Codes are sent by SMS through ${cfg.sms}.`;
+      note.textContent = 'No provider is configured, so codes appear on screen. ' +
+        'Add SMTP settings for email, or MSG91/Twilio for SMS.';
     }
   } catch { /* ignore */ }
 }

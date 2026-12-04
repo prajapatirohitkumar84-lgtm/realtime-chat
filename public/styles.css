@@ -1196,3 +1196,7 @@ button { font: inherit; cursor: pointer; }
 }
 
 .stale-bar .btn { pointer-events: auto; }
+
+/* smaller segmented switch for SMS / Email */
+.auth-tabs.mini { margin: 0 0 14px; padding: 3px; }
+.auth-tabs.mini .auth-tab { font-size: 12px; padding: 6px 8px; }

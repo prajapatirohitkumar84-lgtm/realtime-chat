@@ -515,6 +515,33 @@ async function run() {
     Array.isArray(peopleHit.json.people) && peopleHit.json.people.some((p) => p.username === 'alice'),
     JSON.stringify(peopleHit.json.people));
 
+
+  console.log('\n-- email OTP --');
+  const mailReq = await post('/api/auth/otp/request', { email: 'rohit@example.com' });
+  check('an email code can be requested', mailReq.status === 200 && mailReq.json.target === 'email',
+    JSON.stringify(mailReq.json));
+  check('the email code comes back in development mode',
+    /^\d{6}$/.test(String(mailReq.json.devCode || '')), String(mailReq.json.devCode));
+
+  const mailVerify = await post('/api/auth/otp/verify', {
+    email: 'rohit@example.com',
+    code: mailReq.json.devCode,
+    name: 'Mail User'
+  });
+  check('verifying the email code creates the account',
+    mailVerify.status === 200 && mailVerify.json.user && mailVerify.json.user.name === 'Mail User',
+    JSON.stringify(mailVerify.json));
+
+  const mailBoot = await get('/api/bootstrap', mailVerify.cookie);
+  check('the email session works', mailBoot.status === 200 && !!mailBoot.json.user);
+
+  const badEmail = await post('/api/auth/otp/request', { email: 'not-an-email' });
+  check('an invalid email is refused (400)', badEmail.status === 400, String(badEmail.status));
+
+  const cfgEmail = await get('/api/auth/config');
+  check('the login screen is told about the email channel',
+    ['dev', 'smtp'].includes(cfgEmail.json.email), JSON.stringify(cfgEmail.json));
+
   console.log('\n-- persistence across restart --');
   sockA2.disconnect(); sockB.disconnect(); sockB2.disconnect(); carolSock.disconnect();
   await stopServer(server);

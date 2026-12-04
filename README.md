@@ -6,8 +6,9 @@ One Node process, one SQLite file, no external services to sign up for.
 
 ## What it does
 
-- **Accounts** — a new account needs a **mobile number and a one-time code**; there
-  is no way to register without one. The second tab only signs in existing
+- **Accounts** — a new account needs a **mobile number or email address plus a
+  one-time code**; there is no way to register without one. Email codes work
+  immediately (SMTP); SMS codes need a provider and, in India, DLT approval. The second tab only signs in existing
   username/password accounts. OTPs are hashed, valid 5 minutes, five
   attempts, one request per minute per number. Sessions are random tokens in an
   HttpOnly cookie, valid 30 days.
@@ -160,6 +161,12 @@ systemd or pm2 so it restarts on reboot.
 ID and the message template must be approved on a DLT portal before any provider
 will deliver it. Until that is done, codes only appear on screen (dev mode).
 
+| `SMTP_HOST` | — | Optional. Sends OTP codes by email (any SMTP: Gmail app password, Zoho, Brevo). |
+| `SMTP_PORT` | `587` | Optional. Usually 587 (starttls) or 465 (secure). |
+| `SMTP_SECURE` | — | Optional. Set to `1` for port 465. |
+| `SMTP_USER` | — | Optional. SMTP username. |
+| `SMTP_PASS` | — | Optional. SMTP password or app password. |
+| `MAIL_FROM` | `SMTP_USER` | Optional. From address on the code email. |
 | `MSG91_AUTH_KEY` | — | Optional. Sends OTPs through MSG91. |
 | `MSG91_TEMPLATE_ID` | — | Optional. MSG91 template that contains the OTP variable. |
 | `TWILIO_ACCOUNT_SID` | — | Optional. Sends OTPs through Twilio instead. |
