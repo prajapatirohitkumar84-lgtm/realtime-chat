@@ -320,6 +320,27 @@ async function run() {
   await alice.click('.rail-btn[data-section="chat"]');
   await alice.waitForSelector('#dm-list', { timeout: 5000 });
 
+
+  console.log('\n-- status --');
+  await alice.click('.rail-btn[data-section="status"]');
+  await alice.waitForSelector('#status-mine', { timeout: 6000 });
+  check('the Status section opens', (await alice.$eval('#panel-title', (e) => e.textContent)) === 'Status');
+
+  await alice.click('#status-new');
+  await alice.waitForSelector('#status-compose:not([hidden])', { timeout: 5000 });
+  await alice.type('#status-text', 'Demo status from the browser test');
+  await alice.click('#status-post');
+  await alice.waitForSelector('#status-compose', { hidden: true, timeout: 6000 });
+
+  const mineRow = await alice.$eval('#status-mine', (el) => el.innerText.replace(/\n/g, ' | '));
+  check('the posted status shows under My status', /1 update/.test(mineRow), mineRow);
+
+  await alice.click('#status-mine li');
+  await alice.waitForSelector('#status-view:not([hidden])', { timeout: 5000 });
+  const shown = await alice.$eval('#status-body', (el) => el.innerText);
+  check('the viewer shows the status text', shown.includes('Demo status'), shown);
+  await alice.click('#status-close');
+
   console.log('\n-- icon rail sections --');
   await alice.click('.rail-btn[data-section="calls"]');
   await alice.waitForSelector('#call-list', { timeout: 6000 });

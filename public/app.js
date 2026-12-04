@@ -2,7 +2,7 @@
 
 // Must match the server's BUILD stamp. The footer shows the server's version, so
 // without this a cached bundle can claim to be new while running old code.
-const CLIENT_BUILD = 'v6.3';
+const CLIENT_BUILD = 'v7.0';
 
 /* ------------------------------------------------------------------ *
  * state
@@ -26,7 +26,9 @@ const state = {
   readReceipts: true,
   calls: [],
   activity: [],
-  files: []
+  files: [],
+  statusGroups: [],
+  statusView: null
 };
 
 const $ = (id) => document.getElementById(id);
@@ -55,6 +57,12 @@ const els = {
   incomingCall: $('incoming-call'), incomingName: $('incoming-name'),
   incomingAvatar: $('incoming-avatar'), incomingKind: $('incoming-kind'),
   incomingAccept: $('incoming-accept'), incomingDecline: $('incoming-decline'),
+  statusView: $('status-view'), statusWho: $('status-who'), statusBars: $('status-bars'),
+  statusBody: $('status-body'), statusFoot: $('status-foot'),
+  statusCompose: $('status-compose'), statusText: $('status-text'),
+  statusFileName: $('status-file-name'), statusAudience: $('status-audience'),
+  statusPick: $('status-pick'), statusFile: $('status-file'), statusPost: $('status-post'),
+  badgeStatus: $('badge-status'),
   callTiles: $('call-tiles'), callInvite: $('call-invite'), inviteList: $('invite-list'),
   callSound: $('call-sound'), callSinks: $('call-sinks'), callDiag: $('call-diag'),
   callMute: $('call-mute'), callCam: $('call-cam'), callEnd: $('call-end'),
@@ -283,6 +291,7 @@ async function enterApp() {
   els.adminBtn.hidden = data.user.role !== 'admin';
   applyTheme(localStorage.getItem('chat-theme') || 'dark');
   loadActivity();
+  loadStatuses();
   els.notifyBtn.hidden = !('Notification' in window) || Notification.permission !== 'default';
 
   checkBuild(data.build);
@@ -346,6 +355,7 @@ function renderSidebar() {
 
   if (state.section === 'chat') renderChatPanel(body);
   else if (state.section === 'teams') renderTeamsPanel(body);
+  else if (state.section === 'status') renderStatusPanel(body);
   else if (state.section === 'calls') renderCallsPanel(body);
   else if (state.section === 'activity') renderActivityPanel(body);
   else renderFilesPanel(body);
@@ -356,6 +366,7 @@ const SECTIONS = {
   calls: { title: 'Calls' },
   activity: { title: 'Activity' },
   teams: { title: 'Channels' },
+  status: { title: 'Status' },
   files: { title: 'Files' }
 };
 
@@ -1954,6 +1965,239 @@ function checkBuild(serverBuild) {
 }
 
 /* ------------------------------------------------------------------ *
+ * status updates
+ * ------------------------------------------------------------------ */
+async function loadStatuses() {
+  try {
+    const data = await api('/api/status');
+    state.statusGroups = data.groups || [];
+  } catch {
+    state.statusGroups = [];
+  }
+
+  const fresh = state.statusGroups.filter((g) => !g.mine).length;
+  if (els.badgeStatus) {
+    els.badgeStatus.hidden = fresh === 0;
+    els.badgeStatus.textContent = fresh > 9 ? '9+' : String(fresh);
+  }
+}
+
+function renderStatusPanel(body) {
+  body.append(sectionTitle('My status', {
+    id: 'status-new', title: 'New status', onClick: openStatusComposer
+  }));
+
+  const mine = state.statusGroups.find((g) => g.mine);
+  const mineList = document.createElement('ul');
+  mineList.className = 'list cards';
+  mineList.id = 'status-mine';
+
+  const myRow = document.createElement('li');
+  myRow.className = 'card-row';
+  const myAvatar = document.createElement('span');
+  myAvatar.className = 'status-avatar mine';
+  myAvatar.textContent = mine ? String(mine.items.length) : '+';
+  const myText = document.createElement('span');
+  myText.className = 'card-text';
+  const myName = document.createElement('strong');
+  myName.textContent = 'My status';
+  const mySub = document.createElement('span');
+  mySub.className = 'muted';
+  mySub.textContent = mine ? `${mine.items.length} update${mine.items.length > 1 ? 's' : ''} · tap to view` : 'Tap + to add one';
+  myText.append(myName, mySub);
+  myRow.append(myAvatar, myText);
+  myRow.addEventListener('click', () => {
+    if (mine) openStatusViewer(state.statusGroups.indexOf(mine), 0);
+    else openStatusComposer();
+  });
+  mineList.append(myRow);
+  body.append(mineList);
+
+  body.append(sectionTitle('Recent updates'));
+
+  const list = document.createElement('ul');
+  list.className = 'list cards';
+  list.id = 'status-list';
+
+  const others = state.statusGroups.filter((g) => !g.mine);
+  if (!others.length) list.append(emptyRow('No updates from your contacts yet.'));
+
+  for (const group of others) {
+    const li = document.createElement('li');
+    li.className = 'card-row';
+
+    const avatar = document.createElement('span');
+    avatar.className = 'status-avatar fresh';
+    avatar.textContent = String(group.name || '?').slice(0, 1).toUpperCase();
+
+    const text = document.createElement('span');
+    text.className = 'card-text';
+    const name = document.createElement('strong');
+    name.textContent = group.name;
+    const sub = document.createElement('span');
+    sub.className = 'muted';
+    sub.textContent = `${group.items.length} update${group.items.length > 1 ? 's' : ''} · ${relativeTime(group.items[group.items.length - 1].createdAt)}`;
+    text.append(name, sub);
+
+    li.append(avatar, text);
+    li.addEventListener('click', () => openStatusViewer(state.statusGroups.indexOf(group), 0));
+    list.append(li);
+  }
+
+  body.append(list);
+}
+
+function openStatusViewer(groupIndex, itemIndex) {
+  const group = state.statusGroups[groupIndex];
+  if (!group || !group.items.length) return;
+
+  state.statusView = { groupIndex, itemIndex };
+  els.statusView.hidden = false;
+  els.statusWho.textContent = group.mine ? 'My status' : group.name;
+  renderStatusItem();
+}
+
+function closeStatusViewer() {
+  stopStatusTimer();
+  els.statusView.hidden = true;
+  state.statusView = null;
+}
+
+function stopStatusTimer() {
+  if (state.statusTimer) clearTimeout(state.statusTimer);
+  state.statusTimer = null;
+  const video = els.statusBody.querySelector('video');
+  if (video) video.pause();
+}
+
+function renderStatusItem() {
+  const view = state.statusView;
+  if (!view) return;
+  const group = state.statusGroups[view.groupIndex];
+  if (!group) return closeStatusViewer();
+
+  const item = group.items[view.itemIndex];
+  if (!item) return closeStatusViewer();
+
+  stopStatusTimer();
+
+  els.statusBars.innerHTML = '';
+  group.items.forEach((_, index) => {
+    const bar = document.createElement('span');
+    bar.className = 'status-bar' + (index < view.itemIndex ? ' done' : index === view.itemIndex ? ' active' : '');
+    bar.append(document.createElement('i'));
+    els.statusBars.append(bar);
+  });
+
+  els.statusBody.innerHTML = '';
+  if (item.kind === 'text') {
+    const text = document.createElement('div');
+    text.className = 'status-text';
+    text.textContent = item.body;
+    els.statusBody.append(text);
+    state.statusTimer = setTimeout(nextStatus, 5000);
+  } else if (item.kind === 'image') {
+    const img = document.createElement('img');
+    img.src = `/api/status/${item.id}/media`;
+    img.alt = 'Status photo';
+    els.statusBody.append(img);
+    state.statusTimer = setTimeout(nextStatus, 5000);
+  } else {
+    const video = document.createElement('video');
+    video.src = `/api/status/${item.id}/media`;
+    video.autoplay = true;
+    video.playsInline = true;
+    video.controls = false;
+    video.addEventListener('ended', nextStatus);
+    els.statusBody.append(video);
+    video.play().catch(() => {});
+  }
+
+  api(`/api/status/${item.id}/view`, { method: 'POST' }).catch(() => {});
+
+  els.statusFoot.textContent = group.mine
+    ? `${item.seen || 0} seen · ${relativeTime(item.createdAt)}`
+    : relativeTime(item.createdAt);
+}
+
+function nextStatus() {
+  const view = state.statusView;
+  if (!view) return;
+  const group = state.statusGroups[view.groupIndex];
+  if (!group) return closeStatusViewer();
+
+  if (view.itemIndex + 1 < group.items.length) {
+    view.itemIndex += 1;
+    renderStatusItem();
+    return;
+  }
+
+  // move on to the next person with updates
+  const nextGroup = state.statusGroups[view.groupIndex + 1];
+  if (nextGroup && nextGroup.items.length) {
+    state.statusView = { groupIndex: view.groupIndex + 1, itemIndex: 0 };
+    els.statusWho.textContent = nextGroup.mine ? 'My status' : nextGroup.name;
+    renderStatusItem();
+    return;
+  }
+  closeStatusViewer();
+}
+
+function prevStatus() {
+  const view = state.statusView;
+  if (!view) return;
+  if (view.itemIndex > 0) {
+    view.itemIndex -= 1;
+    renderStatusItem();
+    return;
+  }
+  if (view.groupIndex > 0) {
+    const prevGroup = state.statusGroups[view.groupIndex - 1];
+    state.statusView = { groupIndex: view.groupIndex - 1, itemIndex: Math.max(0, prevGroup.items.length - 1) };
+    els.statusWho.textContent = prevGroup.mine ? 'My status' : prevGroup.name;
+    renderStatusItem();
+  }
+}
+
+/* --- composer --- */
+let statusFile = null;
+
+function openStatusComposer() {
+  statusFile = null;
+  els.statusText.value = '';
+  els.statusFileName.textContent = '';
+  els.statusCompose.hidden = false;
+  els.statusText.focus();
+}
+
+async function postStatus() {
+  const text = els.statusText.value.trim();
+  const audience = els.statusAudience.value;
+
+  try {
+    if (statusFile) {
+      const form = new FormData();
+      form.append('file', statusFile);
+      form.append('audience', audience);
+      await api('/api/status/media', { method: 'POST', body: form });
+    } else if (text) {
+      await api('/api/status/text', {
+        method: 'POST',
+        body: JSON.stringify({ body: text, audience })
+      });
+    } else {
+      return;
+    }
+
+    els.statusCompose.hidden = true;
+    await loadStatuses();
+    renderSidebar();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+/* ------------------------------------------------------------------ *
  * theme
  * ------------------------------------------------------------------ */
 function paintReceiptsButton() {
@@ -1997,6 +2241,26 @@ function toggleTheme() {
 els.receiptsBtn.addEventListener('click', toggleReceipts);
 $('stale-reload').addEventListener('click', () => window.location.reload());
 els.themeToggle.addEventListener('click', toggleTheme);
+
+/* --- status events --- */
+$('status-close').addEventListener('click', closeStatusViewer);
+$('status-next').addEventListener('click', nextStatus);
+$('status-prev').addEventListener('click', prevStatus);
+$('status-compose-close').addEventListener('click', () => { els.statusCompose.hidden = true; });
+els.statusPick.addEventListener('click', () => els.statusFile.click());
+els.statusFile.addEventListener('change', () => {
+  statusFile = els.statusFile.files && els.statusFile.files[0] ? els.statusFile.files[0] : null;
+  els.statusFileName.textContent = statusFile
+    ? `${statusFile.name} · ${fileSize(statusFile.size)}`
+    : '';
+});
+els.statusPost.addEventListener('click', postStatus);
+
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  if (!els.statusView.hidden) closeStatusViewer();
+  if (!els.statusCompose.hidden) els.statusCompose.hidden = true;
+});
 els.themeMenu.addEventListener('click', toggleTheme);
 
 /* ------------------------------------------------------------------ *
@@ -2018,6 +2282,7 @@ async function setSection(section) {
   if (section === 'calls') await loadCalls();
   if (section === 'activity') await loadActivity();
   if (section === 'files') await loadFiles();
+  if (section === 'status') await loadStatuses();
 
   renderSidebar();
   closeSidebar();

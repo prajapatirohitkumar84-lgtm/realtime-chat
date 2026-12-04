@@ -449,6 +449,62 @@ async function run() {
   check('receipts work again once turned back on', (await restored).lastReadId === aliceMsg.id);
 
 
+
+  console.log('\n-- status updates --');
+  const stText = await post('/api/status/text', { body: 'Selling a bike, 2019 model', audience: 'contacts' }, login.cookie);
+  check('a text status can be posted', stText.status === 201 && stText.json.id > 0, JSON.stringify(stText.json));
+
+  const stAll = await post('/api/status/text', { body: 'Open to everyone', audience: 'all' }, login.cookie);
+  check('a public status can be posted', stAll.status === 201);
+
+  const bobStatuses = await get('/api/status', bob.cookie);
+  const bobSees = bobStatuses.json.groups.find((g) => g.mine === false && g.name === 'alice');
+  check('a contact sees the status', !!bobSees && bobSees.items.length >= 1,
+    JSON.stringify(bobStatuses.json.groups).slice(0, 140));
+
+  const carolStatuses = await get('/api/status', carolCookie);
+  const carolSees = carolStatuses.json.groups.find((g) => g.name === 'alice');
+  check('a non-contact sees only the public one',
+    !!carolSees && carolSees.items.length === 1 &&
+    carolSees.items.every((i) => i.body === 'Open to everyone'),
+    JSON.stringify(carolSees && carolSees.items.map((i) => i.body)));
+
+  const stImage = await uploadFile('/api/status/media', login.cookie, png, 'story.png', 'image/png');
+  check('a photo status can be posted', stImage.status === 201, JSON.stringify(stImage.json));
+
+  const mediaRes = await fetch(`${BASE}/api/status/${stImage.json.id}/media`, { headers: { Cookie: bob.cookie } });
+  check('the contact can load the photo', mediaRes.status === 200 &&
+    mediaRes.headers.get('content-type') === 'image/png', String(mediaRes.status));
+
+  const mediaBlocked = await fetch(`${BASE}/api/status/${stImage.json.id}/media`, { headers: { Cookie: carolCookie } });
+  check('a non-contact cannot load a contacts-only photo', mediaBlocked.status === 404, String(mediaBlocked.status));
+
+  const viewOne = await post(`/api/status/${stText.json.id}/view`, {}, bob.cookie);
+  check('a view is recorded', viewOne.status === 200);
+
+  const mineView = await get('/api/status', login.cookie);
+  const mineGroup = mineView.json.groups.find((g) => g.mine);
+  const viewedItem = mineGroup && mineGroup.items.find((i) => i.id === stText.json.id);
+  check('the poster sees how many people viewed it', !!viewedItem && viewedItem.seen >= 1,
+    JSON.stringify(viewedItem && viewedItem.seen));
+
+  const foreignDelete = await fetch(`${BASE}/api/status/${stText.json.id}`, {
+    method: 'DELETE', headers: { Cookie: bob.cookie }
+  });
+  check('nobody can delete someone else\'s status (403)', foreignDelete.status === 403, String(foreignDelete.status));
+
+  const ownDelete = await fetch(`${BASE}/api/status/${stText.json.id}`, {
+    method: 'DELETE', headers: { Cookie: login.cookie }
+  });
+  check('the owner can delete their status', ownDelete.status === 200, String(ownDelete.status));
+
+  const statusAfterDelete = await get('/api/status', login.cookie);
+  const stillThere = statusAfterDelete.json.groups.some((g) => g.items.some((i) => i.id === stText.json.id));
+  check('the deleted status is gone', !stillThere);
+
+  const emptyStatus = await post('/api/status/text', { body: '   ' }, login.cookie);
+  check('an empty status is refused (400)', emptyStatus.status === 400, String(emptyStatus.status));
+
   console.log('\n-- group call invite --');
   const carolSock2 = await connect(carolBack.cookie);
   sockA2.emit('call:start', { callId: 'call-test-1', kind: 'audio', peers: [bobId] });

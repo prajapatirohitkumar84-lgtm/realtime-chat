@@ -27,6 +27,10 @@ One Node process, one SQLite file, no external services to sign up for.
 - **Chats and channels are separate**, like a messaging app: the Chat section lists
   only your direct messages, and channels live in their own Channels section. Every
   name shows a green dot when that person is online.
+- **Status updates** — post text, a photo or a video from the Status section. Each
+  update disappears after 24 hours, and you choose the audience: contacts only, or
+  everyone. A viewer plays them with progress bars, taps to move on, and the poster
+  sees how many people and who viewed each update.
 - **Teams-style layout** — an icon rail on the left switches the list column
   between Chat, Calls, Activity, Channels and Files, with the conversation on the
   right. Unread activity shows as a badge on the rail.

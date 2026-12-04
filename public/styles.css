@@ -1200,3 +1200,91 @@ button { font: inherit; cursor: pointer; }
 /* smaller segmented switch for SMS / Email */
 .auth-tabs.mini { margin: 0 0 14px; padding: 3px; }
 .auth-tabs.mini .auth-tab { font-size: 12px; padding: 6px 8px; }
+
+/* ================================================================ status */
+
+.status-view {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: #05070b;
+  display: flex;
+  flex-direction: column;
+  color: #eef2f7;
+}
+.status-bars { display: flex; gap: 4px; padding: 10px 12px 0; }
+.status-bar { flex: 1; height: 3px; border-radius: 2px; background: rgba(255,255,255,0.25); overflow: hidden; }
+.status-bar > i { display: block; height: 100%; width: 0; background: #fff; }
+.status-bar.done > i { width: 100%; }
+.status-bar.active > i { animation: statusFill 5s linear forwards; }
+@keyframes statusFill { from { width: 0; } to { width: 100%; } }
+
+.status-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; }
+.status-who { font-size: 14px; font-weight: 600; }
+.status-body {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 10px 18px;
+  text-align: center;
+  overflow: hidden;
+}
+.status-body .status-text {
+  font-size: clamp(20px, 4vw, 30px);
+  line-height: 1.35;
+  max-width: 32ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.status-body img, .status-body video { max-width: 100%; max-height: 72vh; border-radius: 10px; }
+.status-foot { padding: 10px 14px 22px; font-size: 12px; color: #9fb0c4; text-align: center; }
+.status-nav {
+  position: absolute;
+  top: 56px;
+  bottom: 60px;
+  width: 30%;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.status-nav.prev { left: 0; }
+.status-nav.next { right: 0; }
+
+.status-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.status-actions select {
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+#status-text {
+  width: 100%;
+  resize: vertical;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+}
+.status-file-name { font-size: 12px; margin: 8px 0 0; }
+
+/* status rows in the list column */
+.status-avatar {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 14px;
+  font-weight: 700;
+  color: #cfdcff;
+  background: var(--accent-soft);
+  border: 2px solid var(--accent);
+}
+.status-avatar.fresh { border-color: #3ddc84; }
+.status-avatar.mine { border-style: dashed; }

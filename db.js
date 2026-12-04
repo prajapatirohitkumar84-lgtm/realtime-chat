@@ -116,6 +116,30 @@ db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email) WHERE
 // One account per phone number. Partial index, because older accounts have none.
 db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone) WHERE phone IS NOT NULL");
 
+// WhatsApp-style status updates: text, photo or video, gone after 24 hours.
+db.exec(`
+CREATE TABLE IF NOT EXISTS statuses (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind        TEXT NOT NULL DEFAULT 'text',   -- text | image | video
+  body        TEXT NOT NULL DEFAULT '',
+  stored_name TEXT NOT NULL DEFAULT '',
+  mime        TEXT NOT NULL DEFAULT '',
+  size        INTEGER NOT NULL DEFAULT 0,
+  audience    TEXT NOT NULL DEFAULT 'contacts', -- contacts | all
+  created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+  expires_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_statuses_user ON statuses(user_id, id);
+
+CREATE TABLE IF NOT EXISTS status_views (
+  status_id INTEGER NOT NULL REFERENCES statuses(id) ON DELETE CASCADE,
+  viewer_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  seen_at   TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (status_id, viewer_id)
+);
+`);
+
 // One-time codes for phone or email login. Only a hash is stored, like a password.
 db.exec(`
 CREATE TABLE IF NOT EXISTS otps (

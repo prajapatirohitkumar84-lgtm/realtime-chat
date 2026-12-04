@@ -22,7 +22,7 @@ const { Server } = require('socket.io');
 const { db, UPLOAD_DIR, ADMIN_USERNAME } = require('./db');
 
 const PORT = Number(process.env.PORT) || 3000;
-const BUILD = 'v6.3 · 2026-12-04';
+const BUILD = 'v7.0 · 2026-12-04';
 const SESSION_COOKIE = 'chat_sid';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_BODY = 2000;
@@ -166,6 +166,24 @@ const q = {
   messageInRoom: db.prepare('SELECT id FROM messages WHERE id = ? AND room_id = ?'),
   prefsById: db.prepare('SELECT read_receipts FROM users WHERE id = ?'),
   setReadReceipts: db.prepare('UPDATE users SET read_receipts = ? WHERE id = ?'),
+  insertStatus: db.prepare(
+    'INSERT INTO statuses (user_id, kind, body, stored_name, mime, size, audience, expires_at) ' +
+    "VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now', '+24 hours'))"
+  ),
+  statusById: db.prepare('SELECT * FROM statuses WHERE id = ?'),
+  deleteStatus: db.prepare('DELETE FROM statuses WHERE id = ?'),
+  liveStatuses: db.prepare(
+    "SELECT st.*, u.username, u.display_name FROM statuses st JOIN users u ON u.id = st.user_id " +
+    "WHERE st.expires_at > datetime('now') ORDER BY st.id ASC"
+  ),
+  purgeStatuses: db.prepare("DELETE FROM statuses WHERE expires_at <= datetime('now')"),
+  recordStatusView: db.prepare('INSERT OR IGNORE INTO status_views (status_id, viewer_id) VALUES (?, ?)'),
+  statusViewCount: db.prepare('SELECT COUNT(*) AS n FROM status_views WHERE status_id = ?'),
+  statusViewers: db.prepare(
+    'SELECT u.id, u.username, u.display_name, v.seen_at FROM status_views v ' +
+    'JOIN users u ON u.id = v.viewer_id WHERE v.status_id = ? ORDER BY v.seen_at DESC'
+  ),
+
   getRead: db.prepare('SELECT last_read_id FROM room_reads WHERE room_id = ? AND user_id = ?'),
   upsertRead: db.prepare(
     'INSERT INTO room_reads (room_id, user_id, last_read_id, updated_at) ' +
@@ -909,6 +927,125 @@ app.post('/api/ai/suggest', requireAuth, async (req, res) => {
 });
 
 /* ------------------------------------------------------------------ *
+ * status updates (text, photo, video, 24 hours)
+ * ------------------------------------------------------------------ */
+function contactsOf(userId) {
+  const rows = q.dmRooms.all(`${userId}:%`, `%:${userId}`);
+  const ids = new Set();
+  for (const room of rows) {
+    for (const id of String(room.dm_key).split(':').map(Number)) {
+      if (id !== Number(userId)) ids.add(id);
+    }
+  }
+  return ids;
+}
+
+function canSeeStatus(status, viewerId) {
+  if (!status) return false;
+  if (status.user_id === Number(viewerId)) return true;
+  if (status.audience === 'all') return true;
+  return contactsOf(status.user_id).has(Number(viewerId));
+}
+
+app.get('/api/status', requireAuth, (req, res) => {
+  q.purgeStatuses.run();
+
+  const mine = contactsOf(req.user.id);
+  const groups = new Map();
+
+  for (const st of q.liveStatuses.all()) {
+    const isMine = st.user_id === req.user.id;
+    if (!isMine) {
+      const visible = st.audience === 'all' || mine.has(Number(st.user_id));
+      if (!visible) continue;
+    }
+
+    if (!groups.has(st.user_id)) {
+      groups.set(st.user_id, {
+        userId: st.user_id,
+        name: st.display_name || st.username,
+        mine: isMine,
+        items: []
+      });
+    }
+
+    groups.get(st.user_id).items.push({
+      id: st.id,
+      kind: st.kind,
+      body: st.body,
+      mime: st.mime,
+      createdAt: st.created_at,
+      expiresAt: st.expires_at,
+      seen: isMine ? q.statusViewCount.get(st.id).n : null,
+      viewers: isMine ? q.statusViewers.all(st.id).map((v) => ({
+        id: v.id,
+        name: v.display_name || v.username,
+        seenAt: v.seen_at
+      })) : null
+    });
+  }
+
+  res.json({ groups: [...groups.values()] });
+});
+
+app.post('/api/status/text', requireAuth, (req, res) => {
+  const body = typeof req.body?.body === 'string' ? req.body.body.trim().slice(0, 700) : '';
+  if (!body) return res.status(400).json({ error: 'Write something first.' });
+
+  const audience = req.body?.audience === 'all' ? 'all' : 'contacts';
+  const info = q.insertStatus.run(req.user.id, 'text', body, '', '', 0, audience);
+  res.status(201).json({ id: Number(info.lastInsertRowid) });
+});
+
+app.post('/api/status/media', requireAuth, (req, res) => {
+  upload.single('file')(req, res, (err) => {
+    if (err) return res.status(400).json({ error: err.message || 'Upload failed.' });
+    if (!req.file) return res.status(400).json({ error: 'No file received.' });
+
+    const mime = req.file.mimetype || '';
+    const kind = /^image\//.test(mime) ? 'image' : /^video\//.test(mime) ? 'video' : null;
+    if (!kind) return res.status(400).json({ error: 'Send a photo or a video.' });
+
+    const audience = req.body?.audience === 'all' ? 'all' : 'contacts';
+    const info = q.insertStatus.run(
+      req.user.id, kind, '', req.file.filename, mime, req.file.size, audience
+    );
+    res.status(201).json({ id: Number(info.lastInsertRowid) });
+  });
+});
+
+app.get('/api/status/:id/media', requireAuth, (req, res) => {
+  const status = q.statusById.get(Number(req.params.id));
+  if (!status || !status.stored_name || !canSeeStatus(status, req.user.id)) {
+    return res.status(404).json({ error: 'Not found.' });
+  }
+
+  const filePath = path.join(UPLOAD_DIR, status.stored_name);
+  if (!fs.existsSync(filePath)) return res.status(410).json({ error: 'File is gone.' });
+
+  res.setHeader('Content-Type', status.mime || 'application/octet-stream');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  fs.createReadStream(filePath).pipe(res);
+});
+
+app.post('/api/status/:id/view', requireAuth, (req, res) => {
+  const status = q.statusById.get(Number(req.params.id));
+  if (!canSeeStatus(status, req.user.id)) return res.status(404).json({ error: 'Not found.' });
+  if (status.user_id !== req.user.id) q.recordStatusView.run(status.id, req.user.id);
+  res.json({ ok: true });
+});
+
+app.delete('/api/status/:id', requireAuth, (req, res) => {
+  const status = q.statusById.get(Number(req.params.id));
+  if (!status) return res.status(404).json({ error: 'Not found.' });
+  if (status.user_id !== req.user.id && req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'That is not your status.' });
+  }
+  q.deleteStatus.run(status.id);
+  res.json({ ok: true });
+});
+
+/* ------------------------------------------------------------------ *
  * admin
  * ------------------------------------------------------------------ */
 app.get('/api/admin/overview', requireAdmin, (req, res) => {
@@ -1255,7 +1392,9 @@ app.get('/healthz', (req, res) => res.json({ ok: true, build: BUILD }));
  * startup
  * ------------------------------------------------------------------ */
 q.purgeSessions.run();
+q.purgeStatuses.run();
 setInterval(() => q.purgeSessions.run(), 6 * 60 * 60 * 1000).unref();
+setInterval(() => q.purgeStatuses.run(), 60 * 60 * 1000).unref();
 
 server.listen(PORT, () => {
   console.log(`Chat ${BUILD} listening on http://localhost:${PORT}`);
