@@ -156,6 +156,10 @@ systemd or pm2 so it restarts on reboot.
 | `TURN_URL` | — | Optional. TURN relay URL(s), comma separated, for calls across strict networks. |
 | `TURN_USERNAME` | — | Optional. TURN username. |
 | `TURN_CREDENTIAL` | — | Optional. TURN password. |
+**India note:** OTP SMS to Indian numbers needs DLT registration (TRAI). The sender
+ID and the message template must be approved on a DLT portal before any provider
+will deliver it. Until that is done, codes only appear on screen (dev mode).
+
 | `MSG91_AUTH_KEY` | — | Optional. Sends OTPs through MSG91. |
 | `MSG91_TEMPLATE_ID` | — | Optional. MSG91 template that contains the OTP variable. |
 | `TWILIO_ACCOUNT_SID` | — | Optional. Sends OTPs through Twilio instead. |

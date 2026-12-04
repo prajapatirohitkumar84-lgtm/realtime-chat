@@ -22,7 +22,7 @@ const { Server } = require('socket.io');
 const { db, UPLOAD_DIR, ADMIN_USERNAME } = require('./db');
 
 const PORT = Number(process.env.PORT) || 3000;
-const BUILD = 'v6.1 · 2026-12-03';
+const BUILD = 'v6.2 · 2026-12-04';
 const SESSION_COOKIE = 'chat_sid';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_BODY = 2000;
@@ -330,6 +330,17 @@ async function sendOtpSms(phone, code) {
   // used and tested. Set a provider before going live.
   return 'dev';
 }
+
+// Tells the login screen whether a real SMS provider is configured, without
+// leaking any key.
+app.get('/api/auth/config', (req, res) => {
+  const msg91 = !!(process.env.MSG91_AUTH_KEY && process.env.MSG91_TEMPLATE_ID);
+  const twilio = !!(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_FROM);
+  res.json({
+    sms: msg91 ? 'msg91' : twilio ? 'twilio' : 'dev',
+    otpTtlSeconds: 300
+  });
+});
 
 app.post('/api/auth/otp/request', async (req, res) => {
   if (tooManyAttempts(req.ip)) return res.status(429).json({ error: 'Too many attempts. Wait a minute.' });

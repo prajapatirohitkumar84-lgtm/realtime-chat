@@ -2,7 +2,7 @@
 
 // Must match the server's BUILD stamp. The footer shows the server's version, so
 // without this a cached bundle can claim to be new while running old code.
-const CLIENT_BUILD = 'v6.1';
+const CLIENT_BUILD = 'v6.2';
 
 /* ------------------------------------------------------------------ *
  * state
@@ -269,8 +269,25 @@ async function enterApp() {
   }
 }
 
+async function showSmsStatus() {
+  const note = $('sms-status');
+  if (!note) return;
+  try {
+    const cfg = await api('/api/auth/config');
+    if (cfg.sms === 'dev') {
+      note.hidden = false;
+      note.textContent = 'No SMS provider is configured, so the code appears on screen. ' +
+        'Add MSG91 or Twilio keys on the server to receive it by SMS.';
+    } else {
+      note.hidden = false;
+      note.textContent = `Codes are sent by SMS through ${cfg.sms}.`;
+    }
+  } catch { /* ignore */ }
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   setAuthMode('login');
+  showSmsStatus();
   enterApp();
 });
 
